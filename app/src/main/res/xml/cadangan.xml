@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<data-extraction-rules><cloud-backup><exclude domain="sharedpref" path="rahasia.xml"/><exclude domain="sharedpref" path="kalender.xml"/></cloud-backup><device-transfer><exclude domain="sharedpref" path="rahasia.xml"/><exclude domain="sharedpref" path="kalender.xml"/></device-transfer></data-extraction-rules>
+<data-extraction-rules><cloud-backup><exclude domain="sharedpref" path="rahasia.xml"/><exclude domain="sharedpref" path="kalender.xml"/><exclude domain="sharedpref" path="lokasi.xml"/></cloud-backup><device-transfer><exclude domain="sharedpref" path="rahasia.xml"/><exclude domain="sharedpref" path="kalender.xml"/><exclude domain="sharedpref" path="lokasi.xml"/></device-transfer></data-extraction-rules>

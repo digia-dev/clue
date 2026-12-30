@@ -37,7 +37,7 @@ object Kalender {
 
     /** Pasangan pengingat dan acara, serta isi terakhir yang sama di kedua sisi. Hanya berlaku di ponsel ini. */
     @Serializable
-    private data class Pasangan(val acara: Long, val kalender: Long, val waktu: Long, val judul: String, val alasan: String, val ulang: Ulang)
+    private data class Pasangan(val acara: Long, val kalender: Long, val waktu: Long, val judul: String, val alasan: String, val ulang: Ulang, val tiap: Int = 1, val hari: Int = 0)
 
     fun diizinkan(c: Context) = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR).all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
@@ -100,7 +100,7 @@ object Kalender {
         for (p in d.aktif()) {
             val w = p.waktu ?: continue
             if (p.tingkat == Tingkat.KECIL) continue
-            val kini = Pasangan(0, tujuan, w, p.judul, p.alasan, p.ulang)
+            val kini = Pasangan(0, tujuan, w, p.judul, p.alasan, p.ulang, p.tiap, p.hari)
             val x = peta[p.id]
             when {
                 x == null -> peta[p.id] = kini.copy(acara = cariSama(c, p) ?: masukkan(c, tujuan, p))
@@ -147,10 +147,11 @@ object Kalender {
         if (r == null) { put(Events.DTEND, p.waktu!! + 30 * 60_000); putNull(Events.DURATION); putNull(Events.RRULE) } else { put(Events.RRULE, r); put(Events.DURATION, "PT30M"); putNull(Events.DTEND) }
     }
 
-    internal fun aturan(p: Pengingat): String? = when (p.ulang) {
+    internal fun aturan(p: Pengingat): String? = dasarAturan(p)?.let { it + if (p.tiap > 1) ";INTERVAL=${p.tiap}" else "" }
+    private fun dasarAturan(p: Pengingat): String? = when (p.ulang) {
         Ulang.TIDAK -> null
         Ulang.HARIAN -> "FREQ=DAILY"
-        Ulang.MINGGUAN -> "FREQ=WEEKLY"
+        Ulang.MINGGUAN -> "FREQ=WEEKLY" + if (p.hari and 127 == 0) "" else ";BYDAY=" + listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU").filterIndexed { i, _ -> p.hari shr i and 1 == 1 }.joinToString(",")
         // Tanggal 29 sampai 31 jatuh di hari terakhir pada bulan yang lebih pendek.
         Ulang.BULANAN -> if (p.hariAsal > 28) "FREQ=MONTHLY;BYMONTHDAY=${(28..p.hariAsal).joinToString(",")};BYSETPOS=-1" else "FREQ=MONTHLY"
         Ulang.TAHUNAN -> "FREQ=YEARLY"

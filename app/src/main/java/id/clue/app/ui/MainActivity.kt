@@ -32,7 +32,7 @@ import id.clue.app.sistem.*
 @Composable
 fun Tema(d: Data, isi: @Composable () -> Unit) {
     val gelap = when (d.setelan.tema) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
-    CompositionLocalProvider(LocalWarna provides remember(gelap) { Warna(gelap) }, content = isi)
+    CompositionLocalProvider(LocalWarna provides remember(gelap) { Warna(gelap) }, LocalSamar provides d.setelan.sembunyiUang, content = isi)
 }
 fun ComponentActivity.tepi(gelap: Boolean) { val t = android.graphics.Color.TRANSPARENT; val g = if (gelap) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t); enableEdgeToEdge(g, g) }
 
@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (Gudang.kini.setelan.kunciSidikJari && ditutup > 0 && SystemClock.elapsedRealtime() - ditutup > 30_000) terkunci = true
         Gudang.ubah(this) { it.copy(terakhirDibuka = System.currentTimeMillis()) }
+        Cadangan.kalauWaktunya(this)
     }
     override fun onResume() { super.onResume(); if (terkunci) minta() }
     override fun onStop() { ditutup = SystemClock.elapsedRealtime(); super.onStop() }
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
             "pagi" -> nav.buka(Layar.Pagi); "malam" -> nav.buka(Layar.Malam)
             "pengingat" -> { nav.tab = 1; if (Gudang.kini.pengingat.any { it.id == id }) nav.buka(Layar.UbahPengingat(id)) }
             "catatan" -> { nav.tab = 3; if (Gudang.kini.catatan.any { it.id == id }) nav.buka(Layar.UbahCatatan(id)) }
+            "usulan" -> nav.buka(Layar.UsulanUang); "cadangan" -> nav.buka(Layar.CadanganAtur)
             "keuangan", "dompet", "tabungan", "rutin" -> { nav.tab = 2; nav.bagianUang = listOf("keuangan", "dompet", "tabungan", "rutin").indexOf(l) }
         }
     }
@@ -121,6 +123,7 @@ fun Aplikasi(nav: Nav, d: Data) = CompositionLocalProvider(LocalNav provides nav
             when (l) {
                 Layar.Utama -> Utama(nav, d)
                 Layar.Pengaturan -> Pengaturan(d); Layar.AntiLupa -> AntiLupa(d); Layar.WidgetAtur -> WidgetAtur(d); Layar.EmailAtur -> EmailAtur(d); Layar.KalenderAtur -> KalenderAtur(d); Layar.Laporan -> HalamanLaporan(d)
+                Layar.Cari -> CariTanya(d); Layar.KategoriAtur -> KategoriAtur(d); Layar.BankAtur -> BankAtur(d); Layar.UsulanUang -> UsulanUang(d); Layar.OrangAtur -> OrangAtur(d); Layar.TempatAtur -> TempatAtur(d); Layar.CadanganAtur -> CadanganAtur(d)
                 Layar.SemuaTransaksi -> SemuaTransaksi(d); is Layar.RincianDompet -> SemuaTransaksi(d, l.id)
                 Layar.Mulai -> MulaiPertama(d); Layar.Pagi -> SapaanPagi(d); Layar.Pindah -> PindahUang(d)
                 Layar.Malam -> CompositionLocalProvider(LocalWarna provides remember { Warna(true) }) { Box(Modifier.fillMaxSize().background(Color.Black)) { TinjauanMalam(d) } }
@@ -155,14 +158,14 @@ fun Nav.pilihCara(k: android.content.Context) {
         }
         Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(12.dp)) {
             listOf(listOf("Foto", "Struk, barang", Ikon.KAMERA, CatatActivity.FOTO), listOf("Ketik", "Satu kalimat", Ikon.PAPAN, CatatActivity.KETIK), listOf("Uang", "Isi jumlah", Ikon.TUNAI, CatatActivity.UANG)).forEachIndexed { i, (a, b, g, x) ->
-                Column(Modifier.weight(1f).ketuk { ke(x) }.background(c.kartu, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp)) { Gambar(g, listOf(Color(0xFF248A3D), c.teks2, Color(0xFFC46A00))[i], 28.dp); Spacer(Modifier.height(8.dp)); T(a, 18, B6); T(b, 13, warna = c.teks2, maks = 1) }
+                Column(Modifier.weight(1f).ketuk { ke(x) }.background(c.kartu, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp)) { Gambar(g, listOf(Color(0xFF248A3D), c.teks2, Color(0xFFC46A00))[i], 28.dp); Spacer(Modifier.height(8.dp)); T(a, 18, B6); T(b, 14, warna = c.teks2, maks = 1, asli = true) }
             }
         }
         Spacer(Modifier.height(12.dp)); Tombol("Batal", Modifier.fillMaxWidth(), kedua = true) { lembar = null }
     }
 }
 
-/** Layar penuh merah untuk hal sangat penting. */
+/** Layar penuh merah untuk pengingat Alarm. */
 class AlarmActivity : ComponentActivity() {
     private var id by mutableLongStateOf(0)
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); id = i.getLongExtra(Penerima.ID, 0) }
@@ -180,10 +183,10 @@ class AlarmActivity : ComponentActivity() {
 fun LayarAlarm(p: Pengingat, selesai: () -> Unit, kerjakan: () -> Unit, nanti: () -> Unit) = Column(
     Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFB0120C), Color(0xFFD42E24)))).systemBarsPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
-        Lencana(Ikon.LONCENG, Color.White.copy(alpha = .22f), true, 96.dp); Spacer(Modifier.height(24.dp)); T("Sangat penting", 18, B6, Color.White); T(p.waktu?.jam() ?: "", 84, B7, Color.White)
+        Lencana(Ikon.LONCENG, Color.White.copy(alpha = .22f), true, 96.dp); Spacer(Modifier.height(24.dp)); T("Alarm", 18, B6, Color.White); T(p.waktu?.jam() ?: "", 84, B7, Color.White)
         T(p.judul, 32, B7, Color.White, rata = androidx.compose.ui.text.style.TextAlign.Center); if (p.alasan.isNotBlank()) T(p.alasan, 19, warna = Color.White, modifier = Modifier.padding(top = 8.dp), rata = androidx.compose.ui.text.style.TextAlign.Center)
     }
-    Tombol3("Sudah selesai", Color.White, Color(0xFFB0120C), selesai); Tombol3("Saya kerjakan sekarang", Color(0xFF8E0F0A), Color.White, kerjakan); Tombol3("Ingatkan 5 menit lagi", Color(0xFF8E0F0A), Color.White, nanti)
+    Tombol3(if (p.tagihan != null) "Sudah bayar" else "Sudah selesai", Color.White, Color(0xFFB0120C), selesai); Tombol3("Saya kerjakan sekarang", Color(0xFF8E0F0A), Color.White, kerjakan); Tombol3("Ingatkan 5 menit lagi", Color(0xFF8E0F0A), Color.White, nanti)
     T("Kalau dikerjakan sekarang, Clue bertanya lagi 30 menit lagi.", 14, warna = Color.White, modifier = Modifier.padding(top = 6.dp), rata = androidx.compose.ui.text.style.TextAlign.Center)
 }
 @Composable private fun Tombol3(t: String, latar: Color, isi: Color, f: () -> Unit) = Box(Modifier.padding(bottom = 10.dp).fillMaxWidth().ketuk(onClick = f).background(latar, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).heightIn(min = 60.dp).padding(12.dp), Alignment.Center) { T(t, 19, B6, isi) }

@@ -32,6 +32,7 @@ private fun Hapus(teks: String, ket: String, lakukan: () -> Unit) {
 }
 
 private val hariKerja = listOf("Tidak", "Setiap hari", "Setiap minggu", "Setiap bulan", "Setiap tahun")
+private val pilihanRutin = listOf("Sekali saja") + hariKerja.drop(1)
 private fun besokJam9() = LocalDate.now().plusDays(1).pada(540)
 private fun Long.denganHari(h: LocalDate) = waktuLokal().let { h.pada(it.hour * 60 + it.minute) }
 private fun Long.denganJam(m: Int) = hari().pada(m)
@@ -41,9 +42,9 @@ private fun Long.menit() = waktuLokal().let { it.hour * 60 + it.minute }
 fun UbahPengingat(d: Data, id: Long) {
     val nav = LocalNav.current; val k = LocalContext.current
     val awal = remember { d.pengingat.firstOrNull { it.id == id } }
-    var p by remember { mutableStateOf(awal ?: Pengingat(0, "", waktu = besokJam9())) }
+    var p by remember { nav.isian(Layar.UbahPengingat(id)) { awal ?: Pengingat(0, "", waktu = besokJam9()) } }
     Penyunting(if (awal == null) "Pengingat baru" else "Pengingat", p.judul.isNotBlank(), {
-        Gudang.ubah(k) { it.simpanPengingat(p.copy(judul = p.judul.trim(), alasan = p.alasan.trim(), ulang = if (p.waktu == null) Ulang.TIDAK else p.ulang), System.currentTimeMillis()) }; Kabar.tutup(k, p.id); nav.kembali()
+        Gudang.ubah(k) { it.simpanPengingat(p.copy(judul = p.judul.trim(), alasan = p.alasan.trim(), ulang = if (p.waktu == null) Ulang.TIDAK else p.ulang, sudahTiba = if (p.tempat != awal?.tempat) false else p.sudahTiba), System.currentTimeMillis()) }; Kabar.tutup(k, p.id); nav.kembali()
     }) {
         Kartu { BarisIsi(p.judul, "Apa yang harus diingat?", fokus = awal == null) { p = p.copy(judul = it) }; Pemisah(); BarisIsi(p.alasan, "Supaya apa? (boleh kosong)", satuBaris = false) { p = p.copy(alasan = it) } }
         Spacer(Modifier.height(18.dp))
@@ -52,18 +53,32 @@ fun UbahPengingat(d: Data, id: Long) {
             p.waktu?.let { w ->
                 Pemisah(58.dp); Baris("Hari", nilai = w.hari().akrab(), ikon = Ikon.KALENDER, warnaIkon = c.merah, panah = true) { nav.pilihTanggal("Hari", w.hari()) { p = p.copy(waktu = w.denganHari(it)) } }
                 Pemisah(58.dp); Baris("Jam", nilai = w.jam(), ikon = Ikon.JAM, warnaIkon = c.biru, panah = true) { nav.pilihJam("Jam", w.menit()) { p = p.copy(waktu = w.denganJam(it)) } }
-                Pemisah(58.dp); Baris("Ulangi", nilai = hariKerja[p.ulang.ordinal], ikon = Ikon.ULANG, warnaIkon = c.abu, panah = true) { nav.pilih("Ulangi", hariKerja, p.ulang.ordinal) { p = p.copy(ulang = Ulang.entries[it]) } }
+                Pemisah(58.dp); Baris("Ulangi", nilai = p.ulangTeks(), ikon = Ikon.ULANG, warnaIkon = c.abu, panah = true) { nav.pilihUlang(p.ulang, p.tiap, p.hari) { u, n, h ->
+                    // Hari yang dipilih ikut menentukan tanggal pertamanya.
+                    var x = p.waktu!!.waktuLokal(); if (u == Ulang.MINGGUAN && h != 0) while (h shr (x.dayOfWeek.value - 1) and 1 == 0) x = x.plusDays(1)
+                    p = p.copy(ulang = u, tiap = n, hari = h, waktu = x.milis()) } }
+            }
+            Pemisah(58.dp)
+            Baris(if (p.saatPergi) "Saat pergi dari" else "Saat tiba di", nilai = d.tempat.firstOrNull { it.id == p.tempat }?.nama ?: "Tidak dipakai", ikon = Ikon.TEMPAT, warnaIkon = c.hijau, panah = true) {
+                if (d.tempat.isEmpty()) nav.buka(Layar.TempatAtur)
+                else nav.pilih("Ingatkan di suatu tempat", listOf("Tidak dipakai") + d.tempat.flatMap { listOf("Tiba di ${it.nama}", "Pergi dari ${it.nama}") } + "Atur tempat", -1) { i ->
+                    when { i == 0 -> p = p.copy(tempat = null, saatPergi = false); i > d.tempat.size * 2 -> nav.buka(Layar.TempatAtur)
+                        else -> p = p.copy(tempat = d.tempat[(i - 1) / 2].id, saatPergi = i % 2 == 0, waktu = if (p.id == 0L) null else p.waktu) }
+                }
             }
         }
         if (p.waktu != null && p.waktu!! < System.currentTimeMillis() && awal?.waktu != p.waktu) Kaki("Waktu ini sudah lewat, jadi Clue tidak akan berbunyi.", c.merahTeks)
         Label("Seberapa penting")
-        Segmen(listOf("Kecil", "Biasa", "Penting", "Alarm"), p.tingkat.ordinal) { p = p.copy(tingkat = Tingkat.entries[it]) }
+        Segmen(Tingkat.entries.map { it.label }, p.tingkat.ordinal) { p = p.copy(tingkat = Tingkat.entries[it]) }
         Kaki(when (p.tingkat) {
             Tingkat.KECIL -> "Tanpa bunyi. Muncul di widget, sapaan pagi, dan tinjauan malam."
-            Tingkat.BIASA -> "Berbunyi pada waktunya, lalu sekali lagi satu jam kemudian."
+            Tingkat.BIASA -> "Berbunyi pada waktunya, sejam kemudian, lalu sekali sehari sampai Anda menjawab."
             Tingkat.PENTING -> "Diingatkan sehari dan 30 menit sebelumnya, lalu diulang tiap 10 menit sampai Anda menjawab."
             Tingkat.SANGAT -> "Berbunyi seperti alarm di layar penuh, diulang tiap 5 menit sampai Anda menjawab."
         })
+        if (d.setelan.jamTenang && p.tingkat >= Tingkat.PENTING) Kaki("Pada jam tenang, pukul ${jam(d.setelan.tenangDari)} sampai ${jam(d.setelan.tenangSampai)}, ulangannya jeda setelah satu jam.")
+        if (p.tagihan != null) Kaki("Terhubung dengan tagihan. Saat ditandai sudah bayar, uangnya ikut dicatat.")
+        if (p.tingkat >= Tingkat.PENTING) { Spacer(Modifier.height(18.dp)); Kartu { BarisSaklar("Kabari orang kepercayaan", p.kabari, Ikon.ORANG, c.toska, if (d.setelan.orangEmail.isBlank()) "Belum diatur" else "${d.setelan.orangNama.ifBlank { d.setelan.orangEmail }}, kalau tidak dijawab ${d.setelan.orangMenit} menit") { x -> if (x && d.setelan.orangEmail.isBlank()) nav.buka(Layar.OrangAtur) else p = p.copy(kabari = x) } } }
         if (d.setelan.email) { Spacer(Modifier.height(18.dp)); Kartu { BarisSaklar("Kirim email juga", p.email, Ikon.SURAT, c.biru, if (d.setelan.emailHanyaPenting && p.tingkat < Tingkat.PENTING) "Pengaturan Anda hanya mengirim yang penting" else null) { p = p.copy(email = it) } } }
         if (awal != null) Hapus("Hapus pengingat", "Pengingat ini akan hilang dari Clue.") {
             Gudang.ubah(k) { x -> x.copy(pengingat = x.pengingat.filter { it.id != id }) }; Kabar.tutup(k, id)
@@ -78,7 +93,7 @@ fun PilihDompet(d: Data, kini: Long, ubah: (Long) -> Unit) = Column(verticalArra
     d.dompet.chunked(2).forEach { b -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         b.forEach { w ->
             Row(Modifier.weight(1f).ketuk { ubah(w.id) }.clip(RoundedCornerShape(12.dp)).background(c.kartu).border(2.dp, if (w.id == kini) c.biru else Color.Transparent, RoundedCornerShape(12.dp)).padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                Lencana(ikonDompet(w.ikon), Color(w.warna), true, 32.dp); Spacer(Modifier.width(9.dp)); Column { T(w.nama, 15, if (w.id == kini) B6 else B4, maks = 1); if (!d.setelan.kunciSidikJari) T(rupiah(d.saldo(w.id)), 13, warna = c.teks2, maks = 1) }
+                Lencana(ikonDompet(w.ikon), Color(w.warna), true, 32.dp); Spacer(Modifier.width(9.dp)); Column { T(w.nama, 15, if (w.id == kini) B6 else B4, maks = 1); if (!d.setelan.kunciSidikJari && !d.setelan.sembunyiUang) T(rupiah(d.saldo(w.id)), 13, warna = c.teks2, maks = 1) }
             }
         }
         if (b.size == 1) Spacer(Modifier.weight(1f))
@@ -106,7 +121,7 @@ fun UbahUang(d: Data, id: Long) {
         } else T(rupiah(t.jumlah), 38, B7, modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), rata = TextAlign.Center)
         Kartu {
             BarisIsi(t.nama, "Untuk apa?") { t = t.copy(nama = it) }; Pemisah()
-            if (!khusus) { val pil = if (t.jenis == JenisUang.MASUK) kategoriMasuk else kategoriKeluar; Baris("Kategori", nilai = t.kategori, panah = true) { nav.pilih("Kategori", pil, pil.indexOf(t.kategori)) { t = t.copy(kategori = pil[it]) } }; Pemisah() }
+            if (!khusus) { val pil = if (t.jenis == JenisUang.MASUK) kategoriMasuk else d.katKeluar; Baris("Kategori", nilai = t.kategori, panah = true) { nav.pilih("Kategori", pil, pil.indexOf(t.kategori)) { t = t.copy(kategori = pil[it]) } }; Pemisah() }
             Baris("Tanggal", nilai = t.waktu.hari().akrab(), panah = true) { nav.pilihTanggal("Tanggal", t.waktu.hari()) { t = t.copy(waktu = t.waktu.denganHari(it)) } }
         }
         if (!khusus) {
@@ -232,13 +247,13 @@ fun UbahRutin(d: Data, id: Long) {
         Spacer(Modifier.height(16.dp))
         Kartu {
             BarisIsi(r.nama, if (r.masuk) "Contoh: Gaji" else "Contoh: Internet rumah", fokus = awal == null) { r = r.copy(nama = it) }; Pemisah(); BarisUang(if (r.masuk) "Uang masuk" else "Uang keluar", r.jumlah) { r = r.copy(jumlah = it) }; Pemisah()
-            val pil = if (r.masuk) kategoriMasuk else kategoriKeluar
+            val pil = if (r.masuk) kategoriMasuk else d.katKeluar
             Baris("Kategori", nilai = r.kategori, panah = true) { nav.pilih("Kategori", pil, pil.indexOf(r.kategori)) { r = r.copy(kategori = pil[it]) } }; Pemisah()
             Baris("Dompet", nilai = d.dompet.firstOrNull { it.id == r.dompet }?.nama, panah = true) { nav.pilih("Dompet", d.dompet.map { it.nama }, d.dompet.indexOfFirst { it.id == r.dompet }) { r = r.copy(dompet = d.dompet[it].id) } }
         }
-        Label("Berulang"); Segmen(Ulang.entries.drop(1).map { it.label }, r.ulang.ordinal - 1) { r = r.copy(ulang = Ulang.entries[it + 1]) }
         Spacer(Modifier.height(16.dp))
         Kartu {
+            Baris("Berulang", nilai = pilihanRutin[r.ulang.ordinal], ikon = Ikon.ULANG, warnaIkon = c.abu, panah = true) { nav.pilih("Berulang", pilihanRutin, r.ulang.ordinal) { r = r.copy(ulang = Ulang.entries[it]) } }; Pemisah(58.dp)
             Baris("Berikutnya", nilai = r.berikut.hari().akrab(), ikon = Ikon.KALENDER, warnaIkon = c.merah, panah = true) { nav.pilihTanggal("Berikutnya", r.berikut.hari()) { r = r.copy(berikut = r.berikut.denganHari(it)) } }; Pemisah(58.dp)
             Baris("Jam", nilai = r.berikut.jam(), ikon = Ikon.JAM, panah = true) { nav.pilihJam("Jam", r.berikut.menit()) { r = r.copy(berikut = r.berikut.denganJam(it)) } }
             if (!r.masuk) { Pemisah(58.dp); BarisSaklar("Ingatkan sehari sebelumnya", r.ingatkanSehariSebelum, Ikon.LONCENG, c.nila) { r = r.copy(ingatkanSehariSebelum = it) } }

@@ -88,6 +88,57 @@ class SistemTest {
 
     @Test fun notifikasiMenetapAdaTombolBalas() { ingat("Telepon dokter"); val n = notif.getNotification(14); assertEquals("Berikutnya: Telepon dokter", n.extras.getString("android.title")); assertNotNull(n.actions[0].remoteInputs) }
 
+    private fun balas(aksi: String, id: Long, teks: String) { val i = Intent(aksi).putExtra(Penerima.ID, id); androidx.core.app.RemoteInput.addResultsToIntent(arrayOf(androidx.core.app.RemoteInput.Builder(Penerima.TEKS).build()), i, android.os.Bundle().apply { putCharSequence(Penerima.TEKS, teks) }); Penerima().onReceive(k, i) }
+
+    @Test fun terlewatPalingAtasLaluSelesaiDanDiurungkan() {
+        ingat("Telepon dokter"); val p = ingat("Beli obat", w = kini + 900_000)
+        Gudang.ubah(k) { d -> d.copy(pengingat = d.pengingat.map { if (it.id == p.id) it.copy(waktu = kini - 5000, bunyiBerikut = null) else it }) }
+        assertEquals("Belum selesai: Beli obat", notif.getNotification(14).extras.getString("android.title"))
+        kirim(Penerima.SELESAI, p.id); assertEquals("Berikutnya: Telepon dokter", notif.getNotification(14).extras.getString("android.title"))
+        assertEquals("Urungkan", notif.getNotification(15).actions[0].title); kirim(Penerima.URUNGKAN)
+        assertNull(Gudang.kini.pengingat.first { it.id == p.id }.selesaiPada); assertNull(notif.getNotification(15))
+    }
+
+    @Test fun nominalTagihanDariBalasan() {
+        val r = Gudang.ubah(k) { it.simpanRutin(UangRutin(0, "Listrik", 300_000, dompet = 2, berikut = kini + 5_000_000)) }.uangRutin.single()
+        balas(Penerima.UANG_NOMINAL, r.id, "entahlah"); assertTrue(Gudang.kini.transaksi.isEmpty()); assertNotNull(notif.getNotification(r.id.toInt()))
+        balas(Penerima.UANG_NOMINAL, r.id, "412 ribu"); assertEquals(412_000L, Gudang.kini.transaksi.single().jumlah)
+    }
+
+    @Test fun usulanDariNotifikasiBank() {
+        fun masuk(p: String) = PendengarBank.proses(k, p, "GoPay", "Pembayaran Rp25.000 ke KOPI KITA berhasil", kini)
+        masuk("a.b"); assertTrue(Gudang.kini.usulan.isEmpty())
+        Gudang.ubah(k) { it.copy(aplikasiUang = listOf(AplikasiUang("a.b", "GoPay", 4))) }; masuk("a.b"); masuk("a.b")
+        val u = Gudang.kini.usulan.single(); assertTrue(Gudang.kini.transaksi.isEmpty()); assertNotNull(notif.getNotification(1_000_000 + u.id.toInt()))
+        kirim(Penerima.USUL_CATAT, u.id); assertEquals(4L, Gudang.kini.transaksi.single().dompet); assertNull(notif.getNotification(1_000_000 + u.id.toInt()))
+    }
+
+    @Test fun tibaDiTempatMembunyikan() {
+        val p = Gudang.ubah(k) { it.copy(tempat = listOf(Tempat(77, "Rumah", -6.2, 106.8))).simpanPengingat(Pengingat(0, "Siram tanaman", tempat = 77), kini) }.pengingat.single()
+        Lokasi.terjadi(k, "77/pergi"); assertNull(notif.getNotification(p.id.toInt()))
+        Lokasi.terjadi(k, "77/tiba"); assertNotNull(notif.getNotification(p.id.toInt())); val t = Gudang.kini.pengingat.single().diabaikan; Lokasi.terjadi(k, "77/tiba"); assertEquals(t, Gudang.kini.pengingat.single().diabaikan)
+    }
+
+    @Test fun cadanganOtomatisDanKegagalannya() {
+        ingat("SIM"); val f = File(k.cacheDir, "o.zip")
+        Gudang.ubah(k) { it.copy(setelan = it.setelan.copy(cadanganUri = Uri.fromFile(f).toString())) }
+        assertTrue(Cadangan.waktunya(Gudang.kini, kini)); assertTrue(Cadangan.jalankan(k)); assertTrue(f.length() > 100); assertFalse(Cadangan.waktunya(Gudang.kini, kini)); assertTrue(Cadangan.waktunya(Gudang.kini, kini + 7 * 86_400_000L))
+        Gudang.ubah(k) { it.copy(setelan = it.setelan.copy(cadanganUri = "file:///tidak/ada/o.zip")) }
+        assertFalse(Cadangan.jalankan(k)); assertTrue(Gudang.kini.setelan.cadanganGagal); assertNotNull(notif.getNotification(16))
+    }
+
+    @Test fun nominalTersembunyiDiNotifikasi() {
+        Gudang.ubah(k) { d -> d.copy(setelan = d.setelan.copy(sembunyiUang = true), dompet = d.dompet.map { if (it.id == 4L) it.copy(saldoAwal = 60_000, batas = 50_000) else it }) }
+        Gudang.ubah(k) { it.catatUang(Transaksi(0, JenisUang.KELUAR, 20_000, "Kopi", dompet = 4, waktu = kini)) }
+        assertFalse(notif.getNotification(5004).extras.getString("android.title")!!.contains("40.000"))
+    }
+
+    @Test fun batasBelanjaDiberitahukan() {
+        Gudang.ubah(k) { it.copy(batasBelanja = mapOf("Transportasi" to 100_000L)) }; val awal = notif.size()
+        fun beli(n: Long) = Gudang.ubah(k) { it.catatUang(Transaksi(0, JenisUang.KELUAR, n, "Bensin", "Transportasi", 1, null, kini)) }
+        beli(50_000); assertEquals(awal, notif.size()); beli(40_000); assertEquals(awal + 1, notif.size())
+    }
+
     @Test fun saldoTipisDiberitahukanSekali() {
         Gudang.ubah(k) { d -> d.copy(dompet = d.dompet.map { if (it.id == 4L) it.copy(saldoAwal = 60_000, batas = 50_000) else it }) }
         Gudang.ubah(k) { it.catatUang(Transaksi(0, JenisUang.KELUAR, 20_000, "Kopi", dompet = 4, waktu = kini)) }

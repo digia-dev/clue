@@ -41,6 +41,10 @@ fun masalahIzin(k: Context): List<Masalah> = buildList {
         add(Masalah("Alarm layar penuh mati", "Alarm hanya muncul sebagai notifikasi") { Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, paket(it)) })
     if (!k.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(k.packageName))
         add(Masalah("Hemat baterai masih membatasi Clue", "Ponsel bisa menghentikan pengingat") { @Suppress("BatteryLife") Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, paket(it)) })
+    if (Gudang.kini.pengingat.any { it.selesaiPada == null && it.menungguTempat }) {
+        if (!Lokasi.izinPenuh(k)) add(Masalah("Lokasi belum diizinkan sepanjang waktu", "Pengingat saat tiba di suatu tempat tidak akan berbunyi") { Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paket(it)) })
+        else if (!Lokasi.nyala(k)) add(Masalah("Lokasi ponsel mati", "Pengingat saat tiba di suatu tempat tidak akan berbunyi") { Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS) })
+    }
 }
 
 
@@ -69,7 +73,7 @@ fun SapaanPagi(d: Data) {
         if (isi.isNotEmpty()) Daftar(isi) { BarisIngat(it, it.waktu!!.hari() != hari) }
         if (d.setelan.kalenderTampil) DaftarAcara(1)
         val kecil = d.halKecil(); if (kecil.isNotEmpty()) { Judul("Hal kecil"); Daftar(kecil) { BarisIngat(it) } }
-        val uang = d.uangRutin.filter { !it.masuk && it.berikut.hari() <= hari }; if (uang.isNotEmpty()) { Judul("Tagihan"); Daftar(uang, 58.dp) { Baris(it.nama, nilai = rupiah(it.jumlah), ikon = Ikon.PETIR, warnaIkon = c.nila) } }
+        val uang = d.uangRutin.filter { !it.masuk && it.berikut.hari() <= hari }; if (uang.isNotEmpty()) { Judul("Tagihan"); Daftar(uang, 58.dp) { Baris(it.nama, nilai = uang(it.jumlah), ikon = Ikon.PETIR, warnaIkon = c.nila) } }
         val besok = d.padaHari(hari.plusDays(1)); if (besok.isNotEmpty()) { Judul("Besok"); Daftar(besok) { BarisIngat(it) } }
     }
 }
@@ -114,13 +118,13 @@ fun TinjauanMalam(d: Data) {
                         fun ke(w: Long) { Gudang.ubah(k) { it.simpanPengingat(p.copy(waktu = w), kini) }; Kabar.tutup(k, p.id) }
                         TombolKecil("Besok", Modifier.weight(1f)) { ke(Mesin.besokPagi(d, kini)) }
                         TombolKecil("Pilih hari", Modifier.weight(1f)) { nav.pilihWaktu(null) { ke(it) } }
-                        TombolKecil("Tidak jadi", Modifier.weight(1f)) { Gudang.ubah(k) { x -> if (p.ulang == Ulang.TIDAK) x.copy(pengingat = x.pengingat.filter { it.id != p.id }) else x.selesaikan(p.id, kini) }; Kabar.tutup(k, p.id); nav.pesan = Pesan("Tidak jadi: ${p.judul}", "Urungkan") { Gudang.ubah(k) { x -> x.copy(pengingat = x.pengingat.filter { it.id != p.id } + p) } } }
+                        TombolKecil("Tidak jadi", Modifier.weight(1f)) { Gudang.ubah(k) { x -> if (p.ulang == Ulang.TIDAK) x.copy(pengingat = x.pengingat.filter { it.id != p.id }) else x.lewatiPengingat(p.id, kini) }; Kabar.tutup(k, p.id); nav.pesan = Pesan("Tidak jadi: ${p.judul}", "Urungkan") { Gudang.ubah(k) { x -> x.copy(pengingat = x.pengingat.filter { it.id != p.id } + p) } } }
                     }
                 } } } }
                 val beres = d.pengingat.filter { it.selesaiPada?.hari() == hari }; if (beres.isNotEmpty()) { Judul("Selesai hari ini"); Daftar(beres) { BarisIngat(it) } }
             }
         }
-        1 -> LayarSapa(Ikon.TUNAI, c.hijau, "Uang hari ini", d.keluarPada(hari).let { if (it == 0L) "Belum ada yang tercatat." else "Tercatat ${rupiah(it)}. Ada yang lain?" }, { Tombol("Tidak ada lagi", Modifier.fillMaxWidth()) { langkah = 2 } }, kemajuan) {
+        1 -> LayarSapa(Ikon.TUNAI, c.hijau, "Uang hari ini", d.keluarPada(hari).let { if (it == 0L) "Belum ada yang tercatat." else "Tercatat ${uang(it)}. Ada yang lain?" }, { Tombol("Tidak ada lagi", Modifier.fillMaxWidth()) { langkah = 2 } }, kemajuan) {
             if (d.uangCepat.isNotEmpty()) { T("Yang biasa Anda beli", 20, B6, modifier = Modifier.padding(bottom = 10.dp)); d.uangCepat.chunked(2).forEach { b -> Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
                 b.forEach { u -> val (i, w) = kategoriTampil(u.kategori, false)
                     Row(Modifier.weight(1f).ketuk { nav.uangCepat(k, u) }.clip(RoundedCornerShape(12.dp)).background(c.kartu).padding(12.dp), verticalAlignment = Alignment.CenterVertically) { Lencana(i, w, true, 34.dp); Spacer(Modifier.width(10.dp)); Column { T(u.nama, 16, maks = 1); T(rupiah(u.jumlah), 14, warna = c.teks2) } } }

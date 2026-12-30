@@ -11,6 +11,7 @@ sealed interface Tebakan {
     data class Uang(val nama: String, val jumlah: Long, val masuk: Boolean, val kategori: String, val dompet: Long, val waktu: Long) : Tebakan
     data class Ingat(
         val judul: String, val alasan: String, val waktu: Long?, val tingkat: Tingkat, val ulang: Ulang,
+        val tiap: Int = 1, val hari: Int = 0, val tempat: Long? = null, val saatPergi: Boolean = false,
     ) : Tebakan
     data class Tulis(val judul: String, val isi: String) : Tebakan
 }
@@ -69,7 +70,14 @@ object Pembaca {
         return t.replace(Regex("\\b(pada|di|yang|hari|nya|ya|dan|itu)\\b"), " ").replace(Regex("[\\s.,!?]+"), " ").trim()
     }
 
+    private val angkaKecil = "\\d{1,2}|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh"
+    private val polaRentang = Regex("\\b(?:setiap|tiap)\\s+(?:hari\\s+)?($hariPola)\\s+(?:sampai|hingga|s/d|sd|-)\\s+($hariPola)\\b")
+    private val polaKerja = Regex("\\b(?:setiap|tiap)\\s+hari\\s+kerja\\b")
+    private val polaBeberapaHari = Regex("\\b(?:setiap|tiap)\\s+(?:hari\\s+)?(?:$hariPola)(?:(?:\\s+dan\\s+|\\s+)(?:$hariPola))+\\b")
+    private val polaTiapN = Regex("\\b(?:(?:setiap|tiap)\\s+($angkaKecil)\\s+(hari|minggu|bulan|tahun)(?:\\s+sekali)?|($angkaKecil)\\s+(hari|minggu|bulan|tahun)\\s+sekali)\\b")
+
     private val polaUlang = listOf(
+        polaRentang, polaKerja, polaBeberapaHari, polaTiapN,
         Regex("\\b(?:setiap|tiap|tiap-tiap)\\s+(?:hari\\s+)?(?:$hariPola)\\b"),
         Regex("\\b(?:setiap|tiap)\\s+(?:tanggal|tgl)\\s+\\d{1,2}\\b"),
         Regex("\\b(?:setiap|tiap)\\s+(?:hari|pagi|siang|sore|malam|minggu|pekan|bulan|tahun)\\b"),
@@ -101,17 +109,38 @@ object Pembaca {
         null -> null
     }
 
-    private fun artikan(asli: String, data: Data, kini: LocalDateTime): Tebakan? {
+    /** "kalau sampai rumah ..." memakai nama tempat yang sudah disimpan. */
+    private fun cariTempat(s: String, data: Data): Triple<Long, Boolean, String>? {
+        for (t in data.tempat.sortedByDescending { it.nama.length }) {
+            val m = Regex("\\b(?:(?:saat|kalau|kalo|pas|begitu|setelah|ketika|nanti)\\s+)+(?:saya\\s+|sudah\\s+|udah\\s+)*(sampai|sampe|nyampe|tiba|pulang|pergi|keluar|meninggalkan)\\s+(?:di\\s+|ke\\s+|dari\\s+)?${Regex.escape(t.nama)}\\b", RegexOption.IGNORE_CASE).find(s) ?: continue
+            return Triple(t.id, m.groupValues[1].lowercase() in listOf("pergi", "keluar", "meninggalkan"), m.value)
+        }
+        return null
+    }
+
+    private fun artikan(penuh: String, data: Data, kini: LocalDateTime): Tebakan? {
+        val tempat = cariTempat(penuh, data)
+        if (tempat != null) {
+            val sisa = penuh.replace(tempat.third, " ").trim(' ', ',')
+            val t = if (sisa.isBlank()) null else artikan("ingatkan $sisa", data.copy(tempat = emptyList()), kini) as? Tebakan.Ingat
+            return Tebakan.Ingat(t?.judul?.ifBlank { null } ?: huruf(penuh), t?.alasan.orEmpty(), null, t?.tingkat ?: Tingkat.BIASA, Ulang.TIDAK, tempat = tempat.first, saatPergi = tempat.second)
+        }
+        val asli = penuh
         val kecil = asli.lowercase()
         val alasan = Regex("\\b(?:supaya|agar|biar|karena)\\b.*$").find(kecil)
         val badan = if (alasan != null) asli.substring(0, alasan.range.first).trim() else asli
         val b = badan.lowercase()
 
-        val ulang = cariUlang(b)
+        val pola = cariUlang(b)
+        val ulang = pola.ulang
         val dompet = cariDompet(b, data)
         val tanpaWaktu = polaWaktu.fold(b) { s, r -> s.replace(r, " ") }
         val jumlah = cariJumlah(tanpaWaktu)
-        val waktu = cariWaktu(b, kini, ulang != Ulang.TIDAK)
+        val waktu = if (pola.frasa == null) cariWaktu(b, kini, ulang != Ulang.TIDAK) else {
+            var w = cariWaktu(b.replace(pola.frasa, " "), kini, true)
+            while (w != null && pola.hari != 0 && pola.hari shr (w.dayOfWeek.value - 1) and 1 == 0) w = w.plusDays(1)
+            w
+        }
         val tingkatTertulis = when {
             Regex("sangat penting|penting sekali|penting banget|darurat").containsMatchIn(b) -> Tingkat.SANGAT
             Regex("\\b(penting|urgent|mendesak)\\b").containsMatchIn(b) -> Tingkat.PENTING
@@ -127,7 +156,7 @@ object Pembaca {
             val kapan = waktu ?: kini
             return Tebakan.Uang(
                 judul.ifBlank { if (masuk) "Uang masuk" else "Belanja" }, jumlah.first, masuk,
-                if (masuk) kategoriMasukDari(b) else kategoriDari(b),
+                if (masuk) kategoriMasukDari(b) else kategoriDari(b, data),
                 dompet?.first ?: data.setelan.dompetUtama, kapan.milis(),
             )
         }
@@ -139,7 +168,7 @@ object Pembaca {
                 else -> Tingkat.BIASA
             }
             val j = if (jumlah != null) "$judul, ${rupiah(jumlah.first)}" else judul
-            return Tebakan.Ingat(j, alasan?.let { huruf(asli.substring(it.range.first).trim()) } ?: "", waktu?.milis(), saran, ulang)
+            return Tebakan.Ingat(j, alasan?.let { huruf(asli.substring(it.range.first).trim()) } ?: "", waktu?.milis(), saran, ulang, pola.tiap, pola.hari)
         }
         // "kunci cadangan ada di laci kerja" -> judul "Kunci cadangan", isi "Di laci kerja"
         val letak = Regex("^(.{2,40}?)\\s+(?:ada\\s+|ditaruh\\s+|disimpan\\s+|saya taruh\\s+|taruh\\s+)?((?:di|dalam)\\s.+)$", RegexOption.IGNORE_CASE).find(rapikan(asli, null, null))
@@ -205,7 +234,26 @@ object Pembaca {
         return null
     }
 
-    private fun cariUlang(b: String): Ulang = when {
+    private class Pola(val ulang: Ulang, val tiap: Int = 1, val hari: Int = 0, val frasa: String? = null)
+    private val urutHari = listOf("senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu")
+    private fun nomorHari(s: String) = urutHari.indexOf(s.replace("'", ""))
+
+    private fun cariUlang(b: String): Pola {
+        polaKerja.find(b)?.let { return Pola(Ulang.MINGGUAN, hari = HARI_KERJA, frasa = it.value) }
+        polaRentang.find(b)?.let { m ->
+            var h = nomorHari(m.groupValues[1]); val akhir = nomorHari(m.groupValues[2]); var isi = 1 shl h
+            while (h != akhir) { h = (h + 1) % 7; isi = isi or (1 shl h) }
+            return Pola(Ulang.MINGGUAN, hari = isi, frasa = m.value)
+        }
+        polaBeberapaHari.find(b)?.let { m -> return Pola(Ulang.MINGGUAN, hari = Regex(hariPola).findAll(m.value).fold(0) { x, h -> x or (1 shl nomorHari(h.value)) }, frasa = m.value) }
+        polaTiapN.find(b)?.let { m ->
+            val n = m.groupValues[1].ifBlank { m.groupValues[3] }; val u = m.groupValues[2].ifBlank { m.groupValues[4] }
+            return Pola(when (u) { "hari" -> Ulang.HARIAN; "minggu" -> Ulang.MINGGUAN; "bulan" -> Ulang.BULANAN; else -> Ulang.TAHUNAN }, (n.toIntOrNull() ?: satuan[n]?.toInt() ?: 1).coerceAtLeast(1), frasa = m.value)
+        }
+        return Pola(ulangBiasa(b))
+    }
+
+    private fun ulangBiasa(b: String): Ulang = when {
         Regex("\\b(?:setiap|tiap)\\s+(?:hari\\s+)?(?:$hariPola)\\b").containsMatchIn(b) -> Ulang.MINGGUAN
         Regex("\\b(?:setiap|tiap)\\s+(?:tanggal|tgl|bulan)\\b|\\bbulanan\\b").containsMatchIn(b) -> Ulang.BULANAN
         Regex("\\b(?:setiap|tiap)\\s+(?:hari|pagi|siang|sore|malam)\\b|\\bharian\\b").containsMatchIn(b) -> Ulang.HARIAN
@@ -327,6 +375,10 @@ object Pembaca {
     }
 
     fun huruf(s: String) = s.trim().replaceFirstChar { it.uppercase() }
+
+    /** Kategori buatan sendiri didahulukan kalau namanya disebut. */
+    fun kategoriDari(b: String, data: Data): String =
+        data.kategoriSendiri.firstOrNull { Regex("\\b${Regex.escape(it.lowercase())}\\b").containsMatchIn(b) } ?: kategoriDari(b)
 
     fun kategoriDari(b: String): String = when {
         Regex("\\b(listrik|pulsa|token|internet|wifi|pdam|bpjs|tagihan|cicilan|kuota|kos|kontrakan|sewa|iuran|air pam)\\b").containsMatchIn(b) -> "Tagihan"

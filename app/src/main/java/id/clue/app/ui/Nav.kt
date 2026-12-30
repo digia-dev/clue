@@ -44,6 +44,13 @@ sealed interface Layar {
     data object KalenderAtur : Layar
     data object SemuaTransaksi : Layar
     data class RincianDompet(val id: Long) : Layar
+    data object Cari : Layar
+    data object KategoriAtur : Layar
+    data object BankAtur : Layar
+    data object UsulanUang : Layar
+    data object OrangAtur : Layar
+    data object TempatAtur : Layar
+    data object CadanganAtur : Layar
     data object Mulai : Layar { override val modal get() = true }
     data object Pagi : Layar { override val modal get() = true }
     data object Malam : Layar { override val modal get() = true }
@@ -66,9 +73,12 @@ class Nav {
     var lembar by mutableStateOf<(@Composable () -> Unit)?>(null)
     var pesan by mutableStateOf<Pesan?>(null)
     val atas: Layar get() = tumpukan.last()
+    /** Isian yang sedang ditulis, supaya tidak hilang saat membuka layar lain di atasnya. */
+    private val isian = HashMap<Layar, MutableState<*>>()
+    @Suppress("UNCHECKED_CAST") fun <X> isian(l: Layar, awal: () -> X): MutableState<X> = isian.getOrPut(l) { mutableStateOf(awal()) } as MutableState<X>
     fun buka(l: Layar) { if (atas != l) { maju = true; tumpukan.add(l) } }
-    fun kembali() { if (tumpukan.size > 1) { maju = false; tumpukan.removeAt(tumpukan.lastIndex) } }
-    fun keUtama(t: Int = tab) { maju = false; lembar = null; tab = t; while (tumpukan.size > 1) tumpukan.removeAt(tumpukan.lastIndex) }
+    fun kembali() { if (tumpukan.size > 1) { maju = false; isian.remove(tumpukan.removeAt(tumpukan.lastIndex)) } }
+    fun keUtama(t: Int = tab) { maju = false; lembar = null; tab = t; isian.clear(); while (tumpukan.size > 1) tumpukan.removeAt(tumpukan.lastIndex) }
 }
 val LocalNav = staticCompositionLocalOf<Nav> { error("Nav") }
 
@@ -141,29 +151,71 @@ fun Nav.pilihJam(judul: String, menit: Int, hasil: (Int) -> Unit) {
     }
 }
 
+/** Kalender sebulan. Mengetuk tanggal langsung memilihnya. */
 fun Nav.pilihTanggal(judul: String, kini: LocalDate, hasil: (LocalDate) -> Unit) {
     lembar = {
-        val tahun = remember { val y = LocalDate.now().year; (minOf(y - 5, kini.year)..maxOf(y + 15, kini.year)).toList() }
-        var h by remember { mutableIntStateOf(kini.dayOfMonth) }
-        var b by remember { mutableIntStateOf(kini.monthValue) }
-        var t by remember { mutableIntStateOf(kini.year) }
-        fun jadi() = LocalDate.of(t, b, 1).let { it.withDayOfMonth(minOf(h, it.lengthOfMonth())) }
-        JudulLembar(judul) { val x = jadi(); lembar = null; hasil(x) }
-        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
-            val n = LocalDate.now()
-            listOf("Hari ini" to n, "Besok" to n.plusDays(1), "Minggu depan" to n.plusWeeks(1)).forEach { (a, x) ->
-                TombolKecil(a, Modifier.weight(1f)) { lembar = null; hasil(x) }
+        val n = LocalDate.now()
+        var bulan by remember { mutableStateOf(kini.withDayOfMonth(1)) }
+        var roda by remember { mutableStateOf(false) }
+        fun jadi(x: LocalDate) { lembar = null; hasil(x) }
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            T(judul, 20, B6, modifier = Modifier.padding(start = 4.dp)); T("Batal", warna = c.biru, modifier = Modifier.ketuk { lembar = null }.padding(8.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+            listOf("Hari ini" to n, "Besok" to n.plusDays(1), "Lusa" to n.plusDays(2)).forEach { (a, x) -> TombolKecil(a, Modifier.weight(1f)) { jadi(x) } }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).ketuk("Pilih bulan dan tahun") { roda = !roda }.heightIn(min = 48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("${namaBulan[bulan.monthValue - 1]} ${bulan.year}", 18, B6); Gambar(Ikon.PANAH, c.biru, 16.dp, 2.8f, Modifier.padding(start = 6.dp).graphicsLayer { rotationZ = if (roda) 90f else 0f })
             }
+            Box(Modifier.size(48.dp).ketuk("Bulan sebelumnya") { bulan = bulan.minusMonths(1) }, Alignment.Center) { Gambar(Ikon.PANAH, c.biru, 22.dp, 2.6f, Modifier.graphicsLayer { rotationZ = 180f }) }
+            Box(Modifier.size(48.dp).ketuk("Bulan berikutnya") { bulan = bulan.plusMonths(1) }, Alignment.Center) { Gambar(Ikon.PANAH, c.biru, 22.dp, 2.6f) }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-            Roda((1..31).map { "$it" }, h - 1, Modifier.weight(.8f)) { h = it + 1 }
-            Roda(namaBulan, b - 1, Modifier.weight(1.6f)) { b = it + 1 }
-            Roda(tahun.map { "$it" }, tahun.indexOf(t), Modifier.weight(1f)) { t = tahun[it] }
+        if (roda) {
+            val tahun = remember { (minOf(n.year - 5, bulan.year)..maxOf(n.year + 15, bulan.year)).toList() }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+                Roda(namaBulan, bulan.monthValue - 1, Modifier.weight(1.6f)) { bulan = bulan.withMonth(it + 1) }
+                Roda(tahun.map { "$it" }, tahun.indexOf(bulan.year), Modifier.weight(1f)) { bulan = bulan.withYear(tahun[it]) }
+            }
+            Spacer(Modifier.height(8.dp)); Tombol("Lihat tanggalnya", Modifier.fillMaxWidth(), kedua = true) { roda = false }
+        } else {
+            Row(Modifier.fillMaxWidth()) { namaHari.forEach { h -> Box(Modifier.weight(1f).height(28.dp), Alignment.Center) { T(h.take(3), 13, B5, c.teks2, maks = 1, asli = true) } } }
+            val geser = bulan.dayOfWeek.value - 1; val banyak = bulan.lengthOfMonth()
+            // Selalu enam baris, supaya lembarnya tidak naik turun saat ganti bulan.
+            repeat(6) { b -> Row(Modifier.fillMaxWidth()) { repeat(7) { k ->
+                val i = b * 7 + k - geser + 1
+                Box(Modifier.weight(1f).height(44.dp), Alignment.Center) { if (i in 1..banyak) {
+                    val x = bulan.withDayOfMonth(i); val pilih = x == kini
+                    Box(Modifier.size(44.dp).semantics { contentDescription = x.panjang(); selected = pilih }.ketuk { jadi(x) }.padding(2.dp).background(if (pilih) c.biru else Color.Transparent, CircleShape), Alignment.Center) {
+                        T("$i", 18, if (pilih || x == n) B6 else B4, if (pilih) Color.White else if (x == n) c.biru else c.teks, Modifier.clearAndSetSemantics { }, 1)
+                    }
+                } }
+            } } }
         }
-        T(jadi().panjang(), 15, warna = c.teks2, modifier = Modifier.align0())
     }
 }
-private fun Modifier.align0() = this.fillMaxWidth().padding(top = 6.dp, start = 4.dp)
+
+/** Pilihan ulangan: yang umum satu ketukan, hari tertentu dan "tiap beberapa" lewat lembar kedua. */
+fun Nav.pilihUlang(ulang: Ulang, tiap: Int, hari: Int, hasil: (Ulang, Int, Int) -> Unit) {
+    val kerja = ulang == Ulang.MINGGUAN && hari == HARI_KERJA
+    val kini = when { ulang == Ulang.TIDAK -> 0; kerja -> 2; ulang == Ulang.MINGGUAN && hari != 0 -> 6; tiap > 1 -> 7; ulang == Ulang.HARIAN -> 1; ulang == Ulang.MINGGUAN -> 3; ulang == Ulang.BULANAN -> 4; else -> 5 }
+    pilih("Ulangi", listOf("Tidak", "Setiap hari", "Senin sampai Jumat", "Setiap minggu", "Setiap bulan", "Setiap tahun", "Pilih hari", "Tiap beberapa hari atau minggu"), kini) { i ->
+        when (i) {
+            0 -> hasil(Ulang.TIDAK, 1, 0); 1 -> hasil(Ulang.HARIAN, 1, 0); 2 -> hasil(Ulang.MINGGUAN, 1, HARI_KERJA); 3 -> hasil(Ulang.MINGGUAN, 1, 0); 4 -> hasil(Ulang.BULANAN, 1, 0); 5 -> hasil(Ulang.TAHUNAN, 1, 0)
+            6 -> lembar = {
+                var h by remember { mutableIntStateOf(if (ulang == Ulang.MINGGUAN) hari else 0) }
+                JudulLembar("Hari apa saja?") { if (h != 0) { lembar = null; hasil(Ulang.MINGGUAN, 1, h) } }
+                Kartu { namaHari.forEachIndexed { n, x -> if (n > 0) Pemisah(); Baris(x, belakang = { if (h shr n and 1 == 1) Gambar(Ikon.CENTANG, c.biru, 20.dp, 2.6f) }) { h = h xor (1 shl n) } } }
+            }
+            else -> lembar = {
+                var n by remember { mutableIntStateOf(tiap.coerceAtLeast(2)) }; var u by remember { mutableIntStateOf(if (ulang == Ulang.TIDAK || hari != 0) 0 else ulang.ordinal - 1) }
+                JudulLembar("Setiap berapa?") { lembar = null; hasil(Ulang.entries[u + 1], n, 0) }
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { Roda((1..60).map { "$it" }, n - 1, Modifier.weight(1f)) { n = it + 1 }; Roda(listOf("hari", "minggu", "bulan", "tahun"), u, Modifier.weight(1.4f)) { u = it } }
+                T(ulangTeks(Ulang.entries[u + 1], n), 16, warna = c.teks2, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+            }
+        }
+    }
+}
 
 fun Nav.yakin(tanya: String, ket: String, ya: String, lakukan: () -> Unit) {
     lembar = {
@@ -177,7 +229,7 @@ fun Nav.yakin(tanya: String, ket: String, ya: String, lakukan: () -> Unit) {
 
 /** Halaman dengan judul besar yang mengecil ke bilah atas saat digulir. */
 @Composable
-fun Halaman(judul: String, atasJudul: String? = null, kembali: String? = null, kanan: String? = null, onKanan: () -> Unit = {}, bawah: Dp = 40.dp, isi: LazyListScope.() -> Unit) {
+fun Halaman(judul: String, atasJudul: String? = null, kembali: String? = null, kanan: String? = null, onKanan: () -> Unit = {}, bawah: Dp = 40.dp, tombol: (@Composable RowScope.() -> Unit)? = null, isi: LazyListScope.() -> Unit) {
     val nav = LocalNav.current
     val s = rememberLazyListState()
     val kecil by remember { derivedStateOf { s.firstVisibleItemIndex > 0 || s.firstVisibleItemScrollOffset > 90 } }
@@ -189,7 +241,10 @@ fun Halaman(judul: String, atasJudul: String? = null, kembali: String? = null, k
                 Gambar(Ikon.PANAH, c.biru, 22.dp, 2.6f, Modifier.offset(x = (-6).dp).graphicsLayer { rotationZ = 180f }); T(kembali, warna = c.biru)
             }
             T(judul, tebal = B6, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = a }.clearAndSetSemantics { })
-            if (kanan != null) Box(Modifier.align(Alignment.CenterEnd).ketuk(onClick = onKanan).fillMaxHeight(), Alignment.Center) { T(kanan, warna = c.biru) }
+            if (kanan != null || tombol != null) Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                tombol?.invoke(this)
+                if (kanan != null) Box(Modifier.ketuk(onClick = onKanan).fillMaxHeight(), Alignment.Center) { T(kanan, warna = c.biru) }
+            }
         }
         LazyColumn(Modifier.fillMaxSize().background(latar), s, PaddingValues(16.dp, 0.dp, 16.dp, bawah)) {
             item {
@@ -282,7 +337,7 @@ fun MenuBawah(nav: Nav, sumber: GraphicsLayer, tambah: () -> Unit, modifier: Mod
                     Column(Modifier.weight(1f).fillMaxHeight().selectable(pilih, remember { MutableInteractionSource() }, null, role = Role.Tab) { nav.tab = i }, Arrangement.Center, Alignment.CenterHorizontally) {
                         Gambar(ikon, if (pilih) c.biru else c.teks, 24.dp, modifier = Modifier.scaleBy(besar))
                         val d = LocalDensityTetap(1.15f)
-                        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides d) { T(nama, 11, B6, if (pilih) c.biru else c.teks, maks = 1) }
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides d) { T(nama, 12, B6, if (pilih) c.biru else c.teks, maks = 1, asli = true) }
                     }
                 }
             }

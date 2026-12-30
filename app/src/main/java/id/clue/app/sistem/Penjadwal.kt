@@ -67,12 +67,22 @@ class Penerima : BroadcastReceiver() {
         val id = i.getLongExtra(ID, 0)
         val kini = System.currentTimeMillis()
         when (i.action) {
-            SELESAI -> { Gudang.ubah(c) { it.selesaikan(id, kini) }; Kabar.tutup(c, id) }
+            SELESAI -> selesai(c, id, kini, null)
+            SELESAI_NOMINAL -> nominal(i)?.let { selesai(c, id, kini, it) } ?: Kabar.sampaikan(c, Gudang.kini, Kejadian.Bunyi(Gudang.kini.pengingat.firstOrNull { it.id == id } ?: return, true, false))
+            URUNGKAN -> { Gudang.ubah(c) { it.urungkan() }; Kabar.tutupUrung(c) }
             TUNDA_JAM -> tunda(c, id, kini + 3_600_000)
             TUNDA_LIMA -> tunda(c, id, kini + 300_000)
             TUNDA_MALAM -> tunda(c, id, Mesin.nantiMalam(Gudang.kini, kini))
             TUNDA_BESOK -> tunda(c, id, Mesin.besokPagi(Gudang.kini, kini))
             UANG_SUDAH -> { Gudang.ubah(c) { it.bayarRutin(id, kini) }; Kabar.tutup(c, id) }
+            UANG_NOMINAL -> {
+                val n = nominal(i)
+                if (n != null) { Gudang.ubah(c) { it.bayarRutin(id, kini, n) }; Kabar.tutup(c, id) }
+                // Tidak terbaca sebagai uang: ditanyakan lagi, supaya balasannya tidak hilang diam-diam.
+                else Gudang.kini.uangRutin.firstOrNull { it.id == id }?.let { Kabar.sampaikan(c, Gudang.kini, Kejadian.TanyaUang(it, false)) }
+            }
+            USUL_CATAT -> { Gudang.ubah(c) { it.terimaUsulan(id) }; Kabar.tutupUsulan(c, id) }
+            USUL_ABAIKAN -> { Gudang.ubah(c) { it.buangUsulan(id) }; Kabar.tutupUsulan(c, id) }
             UANG_LEWATI -> { Gudang.ubah(c) { it.lewatiRutin(id) }; Kabar.tutup(c, id) }
             SISIHKAN -> {
                 Gudang.ubah(c) { d -> d.tabungan.firstOrNull { it.id == id }?.let { t -> d.sisihkan(id, Kabar.jumlahSisih(t)) } ?: d }
@@ -99,8 +109,23 @@ class Penerima : BroadcastReceiver() {
                 } else Kabar.menetap(c, Gudang.kini)
             }
             SEGARKAN -> WidgetClue.segarkan(c)
-            else -> Penjadwal.jalankan(c)
+            else -> {
+                if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) { Lokasi.atur(c, Gudang.kini, true); Cadangan.jadwalkan(c, Gudang.kini) }
+                Penjadwal.jalankan(c)
+            }
         }
+        // Memakai widget atau notifikasi juga berarti Clue tidak dilupakan.
+        if (i.action in dariPengguna) Gudang.ubah(c, false) { it.copy(terakhirDibuka = kini) }
+    }
+
+    private fun nominal(i: Intent): Long? = RemoteInput.getResultsFromIntent(i)?.getCharSequence(TEKS)?.toString()?.let { t ->
+        Pembaca.cariJumlah(t)?.first ?: t.filter(Char::isDigit).toLongOrNull()
+    }?.takeIf { it > 0 }
+
+    private fun selesai(c: Context, id: Long, kini: Long, nominal: Long?) {
+        val d = Gudang.ubah(c) { it.selesaikanIngat(id, kini, nominal) }
+        Kabar.tutup(c, id)
+        d.urung?.takeIf { it.pada == kini }?.let { Kabar.tawarkanUrung(c, it); WidgetClue.hapusTandaNanti(c) }
     }
 
     private fun tunda(c: Context, id: Long, sampai: Long) { Gudang.ubah(c) { it.tunda(id, sampai) }; Kabar.tutup(c, id) }
@@ -108,11 +133,15 @@ class Penerima : BroadcastReceiver() {
     companion object {
         const val BANGUN = "id.clue.BANGUN"; const val SELESAI = "id.clue.SELESAI"
         const val TUNDA_JAM = "id.clue.TUNDA_JAM"; const val TUNDA_LIMA = "id.clue.TUNDA_LIMA"
+        const val SELESAI_NOMINAL = "id.clue.SELESAI_NOMINAL"; const val UANG_NOMINAL = "id.clue.UANG_NOMINAL"; const val URUNGKAN = "id.clue.URUNGKAN"
+        const val USUL_CATAT = "id.clue.USUL_CATAT"; const val USUL_ABAIKAN = "id.clue.USUL_ABAIKAN"
         const val TUNDA_MALAM = "id.clue.TUNDA_MALAM"; const val TUNDA_BESOK = "id.clue.TUNDA_BESOK"
         const val UANG_SUDAH = "id.clue.UANG_SUDAH"; const val UANG_LEWATI = "id.clue.UANG_LEWATI"; const val SISIHKAN = "id.clue.SISIHKAN"
         const val UANG_CEPAT = "id.clue.UANG_CEPAT"; const val BATAL_CEPAT = "id.clue.BATAL_CEPAT"
         const val BALAS = "id.clue.BALAS"; const val SEGARKAN = "id.clue.SEGARKAN"
         const val ID = "id"; const val URUTAN = "urutan"; const val TEKS = "teks"
+
+        private val dariPengguna = setOf(SELESAI, SELESAI_NOMINAL, URUNGKAN, TUNDA_JAM, TUNDA_LIMA, TUNDA_MALAM, TUNDA_BESOK, UANG_SUDAH, UANG_NOMINAL, UANG_LEWATI, SISIHKAN, UANG_CEPAT, BATAL_CEPAT, BALAS, USUL_CATAT, USUL_ABAIKAN)
 
         fun kirim(c: Context, aksi: String, id: Long = 0, urutan: Int = 0, bisaDiubah: Boolean = false): PendingIntent =
             PendingIntent.getBroadcast(

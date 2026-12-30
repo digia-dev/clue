@@ -96,4 +96,14 @@ class PembacaTest {
         val h = PembacaFoto.baca(listOf("TAGIHAN AIR", "Periode Desember 2026", "Jumlah Rp96.000", "Jatuh tempo 20 Januari 2027"), kini.toLocalDate())
         assertEquals(96_000L, h.total); assertEquals(LocalDate.of(2027, 1, 20), h.jatuhTempo)
     }
+
+    @Test fun ulanganDanTempatBaru() {
+        ingat("setiap hari kerja jam 8 absen").let { assertEquals(Ulang.MINGGUAN, it.ulang); assertEquals(HARI_KERJA, it.hari); assertEquals("Absen", it.judul) }
+        assertEquals(HARI_KERJA, ingat("setiap senin sampai jumat jam 7 antar anak").hari)
+        assertEquals(1 or 8, ingat("setiap senin dan kamis jam 6 olahraga").hari)
+        ingat("siram tanaman tiap 3 hari jam 7 pagi").let { assertEquals(Ulang.HARIAN, it.ulang); assertEquals(3, it.tiap); assertEquals("Siram tanaman", it.judul) }
+        val x = Data(tempat = listOf(Tempat(9, "Rumah", 0.0, 0.0)))
+        (Pembaca.baca("kalau sampai rumah siram tanaman", x, kini).single() as Tebakan.Ingat).let { assertEquals(9L, it.tempat); assertEquals("Siram tanaman", it.judul); assertFalse(it.saatPergi) }
+        assertEquals("Kucing", (Pembaca.baca("makanan kucing 50 ribu", Data(kategoriSendiri = listOf("Kucing")), kini).single() as Tebakan.Uang).kategori)
+    }
 }

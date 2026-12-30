@@ -55,9 +55,17 @@ fun Pengaturan(d: Data) {
                 Baris("Anti lupa", "Sapaan, widget, dan izin", ikon = Ikon.MATAHARI, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.AntiLupa) }; Pemisah(58.dp)
                 BarisSaklar("Notifikasi ponsel", s.notifikasi, Ikon.LONCENG, c.merah) { v -> atur(k) { it.copy(notifikasi = v) } }; Pemisah(58.dp)
                 Baris("Kirim email juga", nilai = if (s.email) "Nyala" else "Mati", ikon = Ikon.SURAT, panah = true) { nav.buka(Layar.EmailAtur) }; Pemisah(58.dp)
+                Baris("Orang kepercayaan", nilai = if (s.orangEmail.isBlank()) "Atur" else s.orangNama.ifBlank { "Nyala" }, ikon = Ikon.ORANG, warnaIkon = c.toska, panah = true) { nav.buka(Layar.OrangAtur) }; Pemisah(58.dp)
+                Baris("Tempat", nilai = if (d.tempat.isEmpty()) "Tambah" else "${d.tempat.size}", ikon = Ikon.TEMPAT, warnaIkon = c.hijau, panah = true) { nav.buka(Layar.TempatAtur) }; Pemisah(58.dp)
                 Baris("Google Calendar", nilai = if (Kalender.diizinkan(k) && (s.kalenderTujuan != null || s.kalenderTampil)) "Tersambung" else "Sambungkan", ikon = Ikon.KALENDER, warnaIkon = c.merah, panah = true) { nav.buka(Layar.KalenderAtur) }
             }
-            Kaki(if (s.notifikasi) "Yang sangat penting selalu berbunyi seperti alarm." else "Notifikasi dimatikan. Hanya alarm sangat penting yang tetap berbunyi.")
+            Kaki(if (s.notifikasi) "Pengingat Alarm berbunyi di layar penuh sampai dijawab." else "Notifikasi dimatikan. Hanya pengingat Alarm yang tetap berbunyi.")
+            Label("Keuangan")
+            Kartu {
+                Baris("Kategori dan batas belanja", ikon = Ikon.MAKAN, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.KategoriAtur) }; Pemisah(58.dp)
+                Baris("Baca notifikasi bank", nilai = if (d.aplikasiUang.isNotEmpty() && PendengarBank.aktif(k)) "Nyala" else "Mati", ikon = Ikon.BANK, panah = true) { nav.buka(Layar.BankAtur) }; Pemisah(58.dp)
+                BarisSaklar("Sembunyikan nominal", s.sembunyiUang, Ikon.MATA, c.nila, "Di aplikasi, widget, dan notifikasi") { v -> atur(k) { it.copy(sembunyiUang = v) } }
+            }
             Label("Tampilan"); val tema = listOf("Ikuti ponsel", "Terang", "Gelap")
             Kartu { Baris("Mode gelap", nilai = tema[s.tema], ikon = Ikon.BULAN, warnaIkon = c.nila, panah = true) { nav.pilih("Tampilan", tema, s.tema) { i -> atur(k) { it.copy(tema = i) } } } }
             Label("Keamanan dan data")
@@ -65,10 +73,11 @@ fun Pengaturan(d: Data) {
                 BarisSaklar("Kunci dengan sidik jari", s.kunciSidikJari, Ikon.GEMBOK, c.hijau) { v ->
                     if (v && !k.getSystemService(KeyguardManager::class.java).isDeviceSecure) nav.pesan = Pesan("Pasang sidik jari atau PIN di ponsel dulu") else atur(k) { it.copy(kunciSidikJari = v) } }; Pemisah(58.dp)
                 Baris("Laporan PDF", ikon = Ikon.CATATAN, warnaIkon = c.nila, panah = true) { nav.buka(Layar.Laporan) }; Pemisah(58.dp)
+                Baris("Cadangan otomatis", nilai = if (s.cadanganUri.isBlank()) "Mati" else if (s.cadanganGagal) "Gagal" else "Tiap minggu", ikon = Ikon.ULANG, warnaIkon = c.hijau, panah = true) { nav.buka(Layar.CadanganAtur) }; Pemisah(58.dp)
                 Baris("Simpan cadangan", ikon = Ikon.AWAN, panah = true) { simpanKe.launch("clue-${LocalDate.now()}.zip") }; Pemisah(58.dp)
                 Baris("Ambil dari cadangan", ikon = Ikon.TURUN, warnaIkon = c.abu, panah = true) { ambil.launch(arrayOf("application/zip", "application/octet-stream")) }
             }
-            Kaki("Data tersimpan di ponsel ini, dan ikut cadangan otomatis Google kalau fitur itu aktif di ponsel. Simpan juga cadangan sendiri sesekali. Kunci hanya menutup aplikasi. Widget tetap menampilkan pengingat.")
+            Kaki("Data tersimpan di ponsel ini, dan ikut cadangan otomatis Google kalau fitur itu aktif di ponsel. Nyalakan juga cadangan otomatis ke Google Drive. Kunci hanya menutup aplikasi. Widget tetap menampilkan pengingat.")
             Label("Tentang"); Kartu { Baris("Clue", "Huruf Inter, lisensi SIL Open Font", "Versi ${BuildConfig.VERSION_NAME}") }
         }
     }
@@ -95,7 +104,14 @@ fun AntiLupa(d: Data) {
                 BarisSaklar("Notifikasi hal berikutnya", s.menetap, Ikon.GEMBOK, c.abu, "Selalu ada, dan bisa dibalas untuk mencatat") { v -> atur(k) { it.copy(menetap = v) } }
             }
             Label("Kalau saya tidak menjawab")
-            Kartu { Baris("Penting", nilai = "Ulang 10 menit", ikon = Ikon.LONCENG, warnaIkon = c.merah); Pemisah(58.dp); Baris("Sangat penting", nilai = "Alarm 5 menit", ikon = Ikon.BENDERA, warnaIkon = c.merah) }
+            Kartu { Baris("Penting", nilai = "Ulang 10 menit", ikon = Ikon.LONCENG, warnaIkon = c.merah); Pemisah(58.dp); Baris("Alarm", nilai = "Ulang 5 menit", ikon = Ikon.BENDERA, warnaIkon = c.merah) }
+            Label("Jam tenang")
+            Kartu {
+                BarisSaklar("Tahan ulangan saat tidur", s.jamTenang, Ikon.BULAN, c.nila) { v -> atur(k) { it.copy(jamTenang = v) } }
+                if (s.jamTenang) { Pemisah(58.dp); Baris("Mulai", nilai = jam(s.tenangDari), ikon = Ikon.JAM, warnaIkon = c.abu, panah = true) { nav.pilihJam("Mulai", s.tenangDari) { v -> atur(k) { it.copy(tenangDari = v) } } }; Pemisah(58.dp)
+                    Baris("Sampai", nilai = jam(s.tenangSampai), ikon = Ikon.JAM, warnaIkon = c.abu, panah = true) { nav.pilihJam("Sampai", s.tenangSampai) { v -> atur(k) { it.copy(tenangSampai = v) } } } }
+            }
+            Kaki("Pengingat tetap berbunyi pada jadwalnya, termasuk malam hari. Yang ditahan hanya ulangannya, setelah satu jam pertama.")
             Label("Penjaga"); val h = listOf(0, 1, 2, 3, 7); val n = listOf("Mati", "1 hari", "2 hari", "3 hari", "7 hari")
             Kartu { Baris("Clue tidak dibuka", nilai = n[h.indexOf(s.penjagaHari).coerceAtLeast(0)], ikon = Ikon.PERISAI, warnaIkon = c.toska, panah = true) { nav.pilih("Ingatkan kalau Clue tidak dibuka", n, h.indexOf(s.penjagaHari)) { i -> atur(k) { it.copy(penjagaHari = h[i]) } } } }
             Kaki("Clue mengirim notifikasi" + if (s.email) " dan email." else ". Nyalakan email supaya dikirim ke sana juga.")
@@ -129,7 +145,7 @@ private fun Nav.ubahCepat(k: Context, i: Int) {
         var u by remember { mutableStateOf(d.uangCepat.getOrNull(i) ?: UangCepat("", 10_000, "Makan dan belanja", d.setelan.dompetUtama)) }
         JudulLembar(if (i < 0) "Tombol baru" else "Ubah tombol", "Simpan") { if (u.nama.isNotBlank() && u.jumlah > 0) { val x = u.copy(nama = u.nama.trim()); Gudang.ubah(k) { y -> y.copy(uangCepat = if (i < 0) y.uangCepat + x else y.uangCepat.mapIndexed { j, z -> if (j == i) x else z }) }; lembar = null } }
         Kartu { BarisIsi(u.nama, "Nama, contoh: Kopi") { u = u.copy(nama = it) }; Pemisah(); BarisUang("Jumlah", u.jumlah) { u = u.copy(jumlah = it) }; Pemisah()
-            Baris("Kategori", nilai = u.kategori, panah = true) { u = u.copy(kategori = kategoriKeluar[(kategoriKeluar.indexOf(u.kategori) + 1) % kategoriKeluar.size]) }; Pemisah()
+            Baris("Kategori", nilai = u.kategori, panah = true) { u = u.copy(kategori = d.katKeluar[(d.katKeluar.indexOf(u.kategori) + 1) % d.katKeluar.size]) }; Pemisah()
             Baris("Dompet", nilai = d.dompet.firstOrNull { it.id == u.dompet }?.nama ?: "", panah = true) { u = u.copy(dompet = d.dompet[(d.dompet.indexOfFirst { it.id == u.dompet } + 1) % d.dompet.size].id) } }
         Kaki("Ketuk kategori atau dompet untuk menggantinya.")
         if (i >= 0) { Spacer(Modifier.height(14.dp)); Tombol("Hapus tombol", Modifier.fillMaxWidth(), kedua = true, warna = c.merahTeks) { Gudang.ubah(k) { y -> y.copy(uangCepat = y.uangCepat.filterIndexed { j, _ -> j != i }) }; lembar = null } }

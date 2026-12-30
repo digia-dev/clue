@@ -14,30 +14,32 @@ fun Data.simpanPengingat(p: Pengingat, kini: Long): Data {
     val asal = if (lama != null && lama.waktu == p.waktu && lama.hariAsal > 0) lama.hariAsal else hari
     val baru = p.copy(
         id = id, hariAsal = asal, dibuat = if (p.dibuat == 0L) kini else p.dibuat,
-        bunyiBerikut = Mesin.bunyiPertama(p, kini), diabaikan = 0, emailTerkirim = false,
+        bunyiBerikut = Mesin.bunyiPertama(p, kini), diabaikan = 0, emailTerkirim = false, sudahKabar = false,
     )
     return d.copy(pengingat = d.pengingat.filter { it.id != id } + baru)
 }
 
-fun Data.selesaikan(id: Long, kini: Long): Data {
+fun Data.selesaikan(id: Long, kini: Long, nominal: Long? = null): Data {
     val p = pengingat.firstOrNull { it.id == id && it.selesaiPada == null } ?: return this
-    val lanjut = p.waktu?.let { berikutnya(it, p.ulang, p.hariAsal, kini.coerceAtLeast(it)) }
+    // Tagihan dan pengingatnya satu hal: menyelesaikan yang satu melunasi yang lain.
+    if (p.tagihan != null && uangRutin.any { it.id == p.tagihan }) return bayarRutin(p.tagihan, kini, nominal)
+    val lanjut = p.waktu?.let { berikutnya(it, p.ulang, p.hariAsal, kini.coerceAtLeast(it), p.tiap, p.hari) }
         ?: return copy(pengingat = pengingat.map { if (it.id == id) it.copy(selesaiPada = kini, bunyiBerikut = null) else it })
     val (d, riwayat) = idBaru()
-    val depan = p.copy(waktu = lanjut, diabaikan = 0, emailTerkirim = false)
+    val depan = p.copy(waktu = lanjut, diabaikan = 0, emailTerkirim = false, sudahKabar = false)
     return d.copy(pengingat = d.pengingat.filter { it.id != id } +
         depan.copy(bunyiBerikut = Mesin.bunyiPertama(depan, kini)) +
         p.copy(id = riwayat, ulang = Ulang.TIDAK, selesaiPada = kini, bunyiBerikut = null))
 }
 
 fun Data.batalSelesai(id: Long, kini: Long): Data = copy(pengingat = pengingat.map {
-    if (it.id == id) it.copy(selesaiPada = null).let { p -> p.copy(bunyiBerikut = Mesin.bunyiPertama(p, kini)) } else it
+    if (it.id == id) it.copy(selesaiPada = null, tagihan = null).let { p -> p.copy(bunyiBerikut = Mesin.bunyiPertama(p, kini)) } else it
 })
 
 /** Menunda bunyi saja. Jadwal ulangan aslinya tetap. */
 fun Data.tunda(id: Long, sampai: Long): Data = copy(pengingat = pengingat.map {
     if (it.id != id) it
-    else if (it.ulang == Ulang.TIDAK) it.copy(waktu = sampai, bunyiBerikut = sampai, diabaikan = 0, emailTerkirim = false)
+    else if (it.ulang == Ulang.TIDAK) it.copy(waktu = sampai, bunyiBerikut = sampai, diabaikan = 0, emailTerkirim = false, sudahKabar = false)
     else it.copy(bunyiBerikut = sampai, diabaikan = 0)
 })
 
@@ -95,14 +97,16 @@ fun Data.simpanRutin(r: UangRutin): Data {
     return d.copy(uangRutin = d.uangRutin.filter { it.id != id } + baru)
 }
 
-/** Mencatat uang rutin sebagai transaksi dan memajukan jadwalnya. */
-fun Data.bayarRutin(id: Long, kini: Long): Data {
+/** Mencatat uang rutin sebagai transaksi dan memajukan jadwalnya. Nominalnya boleh berbeda kali ini. */
+fun Data.bayarRutin(id: Long, kini: Long, nominal: Long? = null): Data {
     val r = uangRutin.firstOrNull { it.id == id } ?: return this
-    val t = Transaksi(0, if (r.masuk) JenisUang.MASUK else JenisUang.KELUAR, r.jumlah, r.nama, r.kategori, r.dompet, null, kini)
-    return catatUang(t).lewatiRutin(id)
+    val t = Transaksi(0, if (r.masuk) JenisUang.MASUK else JenisUang.KELUAR, nominal ?: r.jumlah, r.nama, r.kategori, r.dompet, null, kini)
+    return catatUang(t).lewatiRutin(id, kini)
 }
 
-fun Data.lewatiRutin(id: Long): Data = copy(uangRutin = uangRutin.map {
+fun Data.lewatiRutin(id: Long, kini: Long = System.currentTimeMillis()): Data = copy(pengingat = pengingat.map {
+    if (it.tagihan == id && it.selesaiPada == null) it.copy(selesaiPada = kini, bunyiBerikut = null) else it
+}, uangRutin = uangRutin.filterNot { it.id == id && it.ulang == Ulang.TIDAK }.map {
     if (it.id == id) it.copy(berikut = berikutnya(it.berikut, it.ulang, it.hariAsal, it.berikut) ?: it.berikut, sudahDiingatkan = false, ditanyakan = null) else it
 })
 
@@ -126,7 +130,7 @@ fun Data.isiHarian(hari: LocalDate, jawaban: List<String>) =
 fun Data.simpanTebakan(isi: List<Tebakan>, kini: Long, foto: String? = null): Data = isi.fold(this) { d, t ->
     when (t) {
         is Tebakan.Uang -> d.catatUang(Transaksi(0, if (t.masuk) JenisUang.MASUK else JenisUang.KELUAR, t.jumlah, t.nama, t.kategori, t.dompet, null, t.waktu, foto))
-        is Tebakan.Ingat -> d.simpanPengingat(Pengingat(0, t.judul, t.alasan, t.waktu, t.tingkat, t.ulang), kini)
+        is Tebakan.Ingat -> d.simpanPengingat(Pengingat(0, t.judul, t.alasan, t.waktu, t.tingkat, t.ulang, tiap = t.tiap, hari = t.hari, tempat = t.tempat, saatPergi = t.saatPergi), kini)
         is Tebakan.Tulis -> d.simpanCatatan(Catatan(0, t.judul, t.isi, foto = foto), kini)
     }
 }
@@ -136,3 +140,61 @@ fun Tebakan.ringkas(d: Data): String = when (this) {
     is Tebakan.Ingat -> judul + (waktu?.let { ", ${it.akrab()}" } ?: "")
     is Tebakan.Tulis -> judul
 }
+
+/* ---------- Mengurungkan ---------- */
+
+/** Seperti [selesaikan], dan mengingat cara mengembalikannya. */
+fun Data.selesaikanIngat(id: Long, kini: Long, nominal: Long? = null): Data {
+    val p = pengingat.firstOrNull { it.id == id && it.selesaiPada == null } ?: return this
+    val b = selesaikan(id, kini, nominal)
+    val lamaP = pengingat.map { it.id }.toSet(); val lamaT = transaksi.map { it.id }.toSet()
+    return b.copy(urung = Urungan(p.judul, p, b.pengingat.map { it.id }.filter { it !in lamaP }, b.transaksi.map { it.id }.filter { it !in lamaT }, uangRutin.filter { it.id == p.tagihan }, kini))
+}
+
+fun Data.urungkan(): Data {
+    val u = urung ?: return this
+    return copy(
+        urung = null,
+        pengingat = pengingat.filter { it.id != u.pengingat.id && it.id !in u.hapusPengingat } + u.pengingat,
+        transaksi = transaksi.filter { it.id !in u.hapusTransaksi },
+        uangRutin = uangRutin.filter { r -> u.rutin.none { it.id == r.id } } + u.rutin,
+    )
+}
+
+/* ---------- Draf ---------- */
+
+fun Data.simpanDraf(x: Draf): Data {
+    val (d, id) = if (x.id == 0L) idBaru() else this to x.id
+    return d.copy(draf = (listOf(x.copy(id = id)) + d.draf.filter { it.id != id }).take(20))
+}
+fun Draf.judul(): String = when {
+    teks.isNotBlank() -> teks
+    foto != null -> "Foto yang belum disimpan"
+    else -> listOf(nama.ifBlank { "Uang" }, rupiah(jumlah)).joinToString(", ")
+}
+
+/* ---------- Usulan dari notifikasi ---------- */
+
+/** Bank sering mengirim notifikasi yang sama dua kali, jadi yang kembar dalam dua menit dilewati. */
+fun Data.usulkan(u: Usulan): Data =
+    if (usulan.any { it.asal == u.asal && it.jumlah == u.jumlah && it.masuk == u.masuk && kotlin.math.abs(it.waktu - u.waktu) < 120_000 } ||
+        transaksi.any { it.dompet == u.dompet && it.jumlah == u.jumlah && (it.jenis == JenisUang.MASUK) == u.masuk && kotlin.math.abs(it.waktu - u.waktu) < 120_000 }) this
+    else idBaru().let { (d, id) -> d.copy(usulan = (listOf(u.copy(id = id)) + d.usulan).take(50)) }
+
+fun Data.terimaUsulan(id: Long, kategori: String? = null): Data {
+    val u = usulan.firstOrNull { it.id == id } ?: return this
+    val dompetnya = if (dompet.any { it.id == u.dompet }) u.dompet else setelan.dompetUtama
+    val kat = kategori ?: if (u.masuk) "Lainnya" else Pembaca.kategoriDari(u.nama.lowercase(), this)
+    return catatUang(Transaksi(0, if (u.masuk) JenisUang.MASUK else JenisUang.KELUAR, u.jumlah, u.nama, kat, dompetnya, null, u.waktu)).buangUsulan(id)
+}
+fun Data.buangUsulan(id: Long): Data = copy(usulan = usulan.filter { it.id != id })
+
+/* ---------- Tempat ---------- */
+
+/** Pengingat yang menunggu tempat ini berbunyi sekarang juga. */
+fun Data.sampaiDi(tempat: Long, pergi: Boolean, kini: Long): Data = copy(pengingat = pengingat.map {
+    if (it.selesaiPada == null && it.menungguTempat && it.tempat == tempat && it.saatPergi == pergi) it.copy(waktu = kini, bunyiBerikut = kini, sudahTiba = true, diabaikan = 0) else it
+})
+
+/** "Tidak jadi" untuk yang berulang: maju ke jadwal berikutnya tanpa mencatat pembayaran. */
+fun Data.lewatiPengingat(id: Long, kini: Long): Data = copy(pengingat = pengingat.map { if (it.id == id) it.copy(tagihan = null) else it }).selesaikan(id, kini)

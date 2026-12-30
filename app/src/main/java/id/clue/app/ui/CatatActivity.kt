@@ -59,32 +59,57 @@ import kotlin.coroutines.resumeWithException
 class CatatActivity : ComponentActivity() {
     private var cara by mutableStateOf(SUARA)
     private var ke by mutableIntStateOf(0)
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); cara = i.getStringExtra(CARA) ?: SUARA; ke++ }
+    private var isian = Isian()
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); amankan(); muat(i); ke++ }
+    override fun onStart() { super.onStart(); Gudang.ubah(this, false) { it.copy(terakhirDibuka = System.currentTimeMillis()) } }
+    /** Pindah ke aplikasi lain tidak membuang yang sudah ditulis. */
+    override fun onStop() { if (!isFinishing) amankan(); super.onStop() }
+
+    private fun muat(i: Intent) { cara = i.getStringExtra(CARA) ?: SUARA; val id = i.getLongExtra(DRAF, 0); isian = Isian(Gudang.kini.draf.firstOrNull { it.id == id }) }
+    private fun amankan(): Boolean {
+        val x = isian.kini?.copy(id = isian.id, pada = System.currentTimeMillis()) ?: return false
+        val foto = isian.berkasFoto?.takeIf { it.exists() }?.let { f -> f.copyTo(File(Gudang.folderFoto(this), f.name), true).name }
+        val d = Gudang.ubah(this, false) { it.simpanDraf(x.copy(foto = foto ?: x.foto)) }
+        isian.id = d.draf.first().id
+        return true
+    }
+    private fun tutup(t: String?) {
+        if (t == null) { if (amankan()) Toast.makeText(this, "Belum disimpan. Ada di Beranda, bisa dilanjutkan nanti.", Toast.LENGTH_LONG).show() }
+        else {
+            if (isian.id != 0L) { Gudang.kini.draf.firstOrNull { it.id == isian.id }?.foto?.let { File(Gudang.folderFoto(this), it).delete() }; Gudang.ubah(this, false) { it.copy(draf = it.draf.filter { x -> x.id != isian.id }) } }
+            Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+        }
+        isian = Isian(); finish()
+    }
     override fun onCreate(s: Bundle?) {
-        super.onCreate(s); tepi(true); Gudang.siap(this); cara = intent.getStringExtra(CARA) ?: SUARA
+        super.onCreate(s); tepi(true); Gudang.siap(this); muat(intent)
         val nav = Nav()
         setContent { val d by Gudang.data.collectAsState(); Tema(d) { CompositionLocalProvider(LocalNav provides nav) {
-            BackHandler(nav.lembar != null) { nav.lembar = null }
-            Box(Modifier.fillMaxSize()) { key(ke) { PanelCatat(d, cara, { cara = it }) { t -> if (t != null) Toast.makeText(this@CatatActivity, t, Toast.LENGTH_LONG).show(); finish() } }; WadahLembar(nav) }
+            BackHandler { if (nav.lembar != null) nav.lembar = null else tutup(null) }
+            Box(Modifier.fillMaxSize()) { key(ke) { PanelCatat(d, cara, { cara = it }, isian) { t -> tutup(t) } }; WadahLembar(nav) }
         } } }
     }
     companion object {
-        const val SUARA = "suara"; const val FOTO = "foto"; const val KETIK = "ketik"; const val UANG = "uang"; private const val CARA = "cara"
-        fun niat(c: Context, cara: String): Intent = Intent(c, CatatActivity::class.java).putExtra(CARA, cara).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        const val SUARA = "suara"; const val FOTO = "foto"; const val KETIK = "ketik"; const val UANG = "uang"; private const val CARA = "cara"; private const val DRAF = "draf"
+        fun niat(c: Context, cara: String, draf: Long = 0): Intent = Intent(c, CatatActivity::class.java).putExtra(CARA, cara).putExtra(DRAF, draf).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
 
+/** Isi panel yang belum disimpan. Panel memperbaruinya terus, jendela menyimpannya sebagai draf kalau ditutup. */
+class Isian(val awal: Draf? = null) { var kini: Draf? = null; var berkasFoto: File? = null; var id = awal?.id ?: 0L }
+
 @Composable
-fun PanelCatat(d: Data, cara: String, ganti: (String) -> Unit, tutup: (String?) -> Unit) {
-    var teks by remember { mutableStateOf("") }
+fun PanelCatat(d: Data, cara: String, ganti: (String) -> Unit, isian: Isian = remember { Isian() }, tutup: (String?) -> Unit) {
+    var teks by remember { mutableStateOf(isian.awal?.teks.orEmpty()) }
+    fun catat(x: Draf?, foto: File? = null) { isian.kini = x ?: if (teks.isNotBlank() && !Penjawab.pertanyaan(teks)) Draf(0, CatatActivity.KETIK, 0, teks) else null; isian.berkasFoto = foto }
     val masuk = remember { MutableTransitionState(false).apply { targetState = true } }
     val geser by rememberTransition(masuk, "panel").animateFloat({ spring(.85f, 420f) }, label = "y") { if (it) 0f else 1f }
-    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Tutup") { if (teks.isBlank()) tutup(null) }.systemBarsPadding().imePadding(), Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Tutup") { if (isian.kini == null) tutup(null) }.systemBarsPadding().imePadding(), Alignment.BottomCenter) {
         Column(Modifier.graphicsLayerY(geser).padding(10.dp).widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.latar).clickable(remember { MutableInteractionSource() }, null, enabled = false) {}.verticalScroll(rememberScrollState()).padding(18.dp)) {
             when (cara) {
-                CatatActivity.FOTO -> PanelFoto(d, { ganti(CatatActivity.SUARA) }, tutup)
-                CatatActivity.UANG -> PanelUang(d, tutup)
-                else -> PanelKalimat(d, cara == CatatActivity.SUARA, teks, { teks = it }, ganti, tutup)
+                CatatActivity.FOTO -> PanelFoto(d, isian.awal?.foto, { f -> catat(f?.let { Draf(0, CatatActivity.FOTO, 0, foto = it.name) }, f) }, { ganti(CatatActivity.SUARA) }, tutup)
+                CatatActivity.UANG -> PanelUang(d, isian.awal?.takeIf { it.cara == CatatActivity.UANG }, { catat(it) }, tutup)
+                else -> PanelKalimat(d, cara == CatatActivity.SUARA, teks, { teks = it }, { catat(null) }, ganti, tutup)
             }
         }
     }
@@ -98,28 +123,32 @@ private fun Kepala(judul: String, tutup: () -> Unit) = Row(Modifier.fillMaxWidth
 }
 
 @Composable
-private fun PanelKalimat(d: Data, suara: Boolean, teks: String, ubah: (String) -> Unit, ganti: (String) -> Unit, tutup: (String?) -> Unit) {
+private fun PanelKalimat(d: Data, suara: Boolean, teks: String, ubah: (String) -> Unit, catat: () -> Unit, ganti: (String) -> Unit, tutup: (String?) -> Unit) {
     val k = LocalContext.current
     val terkini by rememberUpdatedState(teks)
     val p = rememberPendengar { ubah((terkini.trim() + if (terkini.isBlank()) it else ", $it").trim()) }
     val izin = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) p.mulai() else ganti(CatatActivity.KETIK) }
     fun dengar() { if (p.diizinkan()) p.mulai() else izin.launch(Manifest.permission.RECORD_AUDIO) }
-    LaunchedEffect(suara) { if (suara) dengar() else p.lepas() }
+    LaunchedEffect(suara) { if (suara) { if (teks.isBlank()) dengar() } else p.lepas() }
+    SideEffect(catat)
     val penuh = if (p.mendengar && p.sementara.isNotEmpty()) (if (teks.isBlank()) "" else "$teks, ") + p.sementara else teks
     var isi by remember { mutableStateOf<List<Tebakan>>(emptyList()) }
-    LaunchedEffect(penuh) { isi = Pembaca.baca(penuh, d) }
+    val tanya = !p.mendengar && Penjawab.pertanyaan(penuh)
+    LaunchedEffect(penuh) { isi = if (Penjawab.pertanyaan(penuh)) emptyList() else Pembaca.baca(penuh, d) }
     Kepala(if (p.mendengar) "Mendengarkan" else if (suara) "Ucapkan" else "Ketik") { tutup(null) }
     if (p.mendengar) T(penuh.ifBlank { "Contoh: beli obat 45 ribu pakai tunai, besok jam 8 perpanjang SIM" }, 21, if (penuh.isBlank()) B4 else B6, if (penuh.isBlank()) c.teks2 else c.teks)
     else Kolom(teks, "Contoh: kopi 20 ribu pakai gopay", Modifier.fillMaxWidth().padding(vertical = 4.dp), 21, B6, satuBaris = false, fokus = !suara, ubah = ubah)
     p.galat?.let { T(it, 15, warna = c.merahTeks, modifier = Modifier.padding(top = 8.dp)) }
     Spacer(Modifier.height(12.dp))
+    if (tanya) { KartuJawaban(d, penuh, suara); Spacer(Modifier.height(10.dp)) }
     isi.forEachIndexed { i, t -> KartuTebakan(d, t, { isi = isi.toMutableList().apply { removeAt(i) } }) { b -> isi = isi.toMutableList().apply { set(i, b) } } }
     if (isi.isNotEmpty() && !p.mendengar) T("Ditebak Clue. Ketuk kalau ada yang salah.", 13, warna = c.teks2, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
     if (p.mendengar) Gelombang(p.keras)
     Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
         if (p.mendengar) Tombol("Selesai bicara", Modifier.weight(1f)) { p.berhenti() }
         else {
-            Tombol(if (isi.size > 1) "Simpan ${isi.size} hal" else "Simpan", Modifier.weight(1f), aktif = isi.isNotEmpty()) { val x = Gudang.ubah(k) { it.simpanTebakan(isi, System.currentTimeMillis()) }; tutup("Tersimpan: " + isi.joinToString("; ") { it.ringkas(x) }) }
+            if (tanya) Tombol("Selesai", Modifier.weight(1f)) { ubah(""); tutup("Dijawab dari catatan Anda") }
+            else Tombol(if (isi.size > 1) "Simpan ${isi.size} hal" else "Simpan", Modifier.weight(1f), aktif = isi.isNotEmpty()) { val x = Gudang.ubah(k) { it.simpanTebakan(isi, System.currentTimeMillis()) }; tutup("Tersimpan: " + isi.joinToString("; ") { it.ringkas(x) }) }
             Kotak(Ikon.MIKROFON, "Ucapkan") { if (suara) dengar() else ganti(CatatActivity.SUARA) }
             if (suara) Kotak(Ikon.PAPAN, "Ketik") { ganti(CatatActivity.KETIK) } else Kotak(Ikon.KAMERA, "Foto") { ganti(CatatActivity.FOTO) }
         }
@@ -138,7 +167,7 @@ private fun Gelombang(keras: Float) {
     }
 }
 
-@Composable private fun Keping(teks: String, f: () -> Unit) = Box(Modifier.ketuk(onClick = f).heightIn(min = 44.dp), Alignment.Center) { T(teks, 14, B6, c.biru, Modifier.background(c.isi, RoundedCornerShape(9.dp)).padding(11.dp, 7.dp), 1) }
+@Composable private fun Keping(teks: String, f: () -> Unit) = Box(Modifier.ketuk(onClick = f).heightIn(min = 44.dp), Alignment.Center) { T(teks, 15, B6, c.biru, Modifier.background(c.isi, RoundedCornerShape(9.dp)).padding(11.dp, 7.dp), 1) }
 
 private fun Nav.isiTeks(judul: String, awal: String, hasil: (String) -> Unit) { lembar = { var t by remember { mutableStateOf(awal) }; JudulLembar(judul) { lembar = null; if (t.isNotBlank()) hasil(t.trim()) }; Kartu { BarisIsi(t, judul, fokus = true) { t = it } } } }
 private fun Nav.isiUang(awal: Long, hasil: (Long) -> Unit) { lembar = { var n by remember { mutableLongStateOf(awal) }; JudulLembar("Jumlah") { lembar = null; if (n > 0) hasil(n) }; KolomUang(n, "Jumlah", Modifier.fillMaxWidth().padding(vertical = 20.dp), 34, B7, TextAlign.Center, true) { n = it } } }
@@ -161,14 +190,15 @@ fun KartuTebakan(d: Data, t: Tebakan, buang: () -> Unit, ubah: (Tebakan) -> Unit
                 is Tebakan.Uang -> {
                     Keping(rupiah(t.jumlah)) { nav.isiUang(t.jumlah) { ubah(t.copy(jumlah = it)) } }
                     Keping(d.dompet.firstOrNull { it.id == t.dompet }?.nama ?: "Dompet") { nav.pilih("Dompet", d.dompet.map { it.nama }, d.dompet.indexOfFirst { it.id == t.dompet }) { ubah(t.copy(dompet = d.dompet[it].id)) } }
-                    Keping(t.kategori) { val x = if (t.masuk) kategoriMasuk else kategoriKeluar; nav.pilih("Kategori", x, x.indexOf(t.kategori)) { ubah(t.copy(kategori = x[it])) } }
+                    Keping(t.kategori) { val x = if (t.masuk) kategoriMasuk else d.katKeluar; nav.pilih("Kategori", x, x.indexOf(t.kategori)) { ubah(t.copy(kategori = x[it])) } }
                     Keping(t.waktu.hari().akrab()) { nav.pilihTanggal("Tanggal", t.waktu.hari()) { h -> ubah(t.copy(waktu = t.waktu.waktuLokal().let { h.pada(it.hour * 60 + it.minute) })) } }
                     Keping("Jadikan pengingat") { ubah(Tebakan.Ingat(t.nama, rupiah(t.jumlah), LocalDate.now().plusDays(1).pada(540), Tingkat.BIASA, Ulang.TIDAK)) }
                 }
                 is Tebakan.Ingat -> {
-                    Keping(t.waktu?.akrab() ?: "Pilih waktu") { nav.pilihWaktu(t.waktu) { ubah(t.copy(waktu = it)) } }
+                    if (t.tempat != null) Keping((if (t.saatPergi) "Pergi dari " else "Tiba di ") + (d.tempat.firstOrNull { it.id == t.tempat }?.nama ?: "tempat")) { ubah(t.copy(tempat = null)) }
+                    else Keping(t.waktu?.akrab() ?: "Pilih waktu") { nav.pilihWaktu(t.waktu) { ubah(t.copy(waktu = it)) } }
                     Keping(t.tingkat.label) { nav.pilih("Seberapa penting", Tingkat.entries.map { it.label }, t.tingkat.ordinal) { ubah(t.copy(tingkat = Tingkat.entries[it])) } }
-                    Keping(if (t.ulang == Ulang.TIDAK) "Sekali" else t.ulang.label) { nav.pilih("Ulangi", Ulang.entries.map { it.label }, t.ulang.ordinal) { ubah(t.copy(ulang = Ulang.entries[it])) } }
+                    if (t.waktu != null) Keping(if (t.ulang == Ulang.TIDAK) "Sekali" else ulangTeks(t.ulang, t.tiap, t.hari)) { nav.pilihUlang(t.ulang, t.tiap, t.hari) { u, n, h -> var w = t.waktu.waktuLokal(); if (u == Ulang.MINGGUAN && h != 0) while (h shr (w.dayOfWeek.value - 1) and 1 == 0) w = w.plusDays(1); ubah(t.copy(ulang = u, tiap = n, hari = h, waktu = w.milis())) } }
                     Keping("Jadikan catatan") { ubah(Tebakan.Tulis(t.judul, t.alasan)) }
                 }
                 is Tebakan.Tulis -> Keping("Jadikan pengingat") { ubah(Tebakan.Ingat(t.judul, if (t.isi == t.judul) "" else t.isi, null, Tingkat.BIASA, Ulang.TIDAK)) }
@@ -179,16 +209,17 @@ fun KartuTebakan(d: Data, t: Tebakan, buang: () -> Unit, ubah: (Tebakan) -> Unit
 }
 
 @Composable
-private fun PanelUang(d: Data, tutup: (String?) -> Unit) {
+private fun PanelUang(d: Data, awal: Draf?, catat: (Draf?) -> Unit, tutup: (String?) -> Unit) {
     val k = LocalContext.current; val nav = LocalNav.current
-    var masuk by remember { mutableStateOf(false) }; var n by remember { mutableLongStateOf(0) }; var nama by remember { mutableStateOf("") }; var kat by remember { mutableStateOf("Lainnya") }
-    var w by remember { mutableLongStateOf(d.setelan.dompetUtama.takeIf { x -> d.dompet.any { it.id == x } } ?: d.dompet.first().id) }
+    var masuk by remember { mutableStateOf(awal?.masuk ?: false) }; var n by remember { mutableLongStateOf(awal?.jumlah ?: 0) }; var nama by remember { mutableStateOf(awal?.nama.orEmpty()) }; var kat by remember { mutableStateOf(awal?.kategori ?: "Lainnya") }
+    var w by remember { mutableLongStateOf(awal?.dompet?.takeIf { x -> d.dompet.any { it.id == x } } ?: d.setelan.dompetUtama.takeIf { x -> d.dompet.any { it.id == x } } ?: d.dompet.first().id) }
     fun simpan(a: String, j: Long, g: String, m: Boolean, dompet: Long) { Gudang.ubah(k) { it.catatUang(Transaksi(0, if (m) JenisUang.MASUK else JenisUang.KELUAR, j, a.ifBlank { g }, g, dompet, null, System.currentTimeMillis())) }; tutup("Tersimpan: ${a.ifBlank { g }}, ${rupiah(j)}") }
+    SideEffect { catat(if (n > 0) Draf(0, CatatActivity.UANG, 0, jumlah = n, nama = nama, kategori = kat, masuk = masuk, dompet = w) else null) }
     Kepala("Uang") { tutup(null) }
     Segmen(listOf("Keluar", "Masuk"), if (masuk) 1 else 0) { masuk = it == 1; kat = "Lainnya" }
     KolomUang(n, "Jumlah uang", Modifier.fillMaxWidth().padding(vertical = 14.dp), 36, B7, TextAlign.Center, true) { n = it }
     if (n == 0L && !masuk && d.uangCepat.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), Arrangement.spacedBy(8.dp)) { d.uangCepat.forEach { u -> TombolKecil("${u.nama} ${rupiahPendek(u.jumlah)}") { simpan(u.nama, u.jumlah, u.kategori, false, if (d.dompet.any { it.id == u.dompet }) u.dompet else w) } } }
-    Kartu { BarisIsi(nama, "Untuk apa? (boleh kosong)") { nama = it }; Pemisah(); val x = if (masuk) kategoriMasuk else kategoriKeluar; Baris("Kategori", nilai = kat, panah = true) { nav.pilih("Kategori", x, x.indexOf(kat)) { kat = x[it] } } }
+    Kartu { BarisIsi(nama, "Untuk apa? (boleh kosong)") { nama = it }; Pemisah(); val x = if (masuk) kategoriMasuk else d.katKeluar; Baris("Kategori", nilai = kat, panah = true) { nav.pilih("Kategori", x, x.indexOf(kat)) { kat = x[it] } } }
     Spacer(Modifier.height(12.dp)); PilihDompet(d, w) { w = it }
     if (!masuk) d.peringatanTabungan(w, n)?.let { Kaki(it, c.merahTeks) }
     Spacer(Modifier.height(14.dp)); Tombol("Simpan", Modifier.fillMaxWidth(), aktif = n > 0) { simpan(nama.trim(), n, kat, masuk, w) }
@@ -226,19 +257,21 @@ internal suspend fun bacaTeks(k: Context, f: File): List<String> = suspendCancel
 }
 
 @Composable
-private fun PanelFoto(d: Data, suara: () -> Unit, tutup: (String?) -> Unit) {
+private fun PanelFoto(d: Data, awal: String?, catat: (File?) -> Unit, suara: () -> Unit, tutup: (String?) -> Unit) {
     val k = LocalContext.current; val lingkup = rememberCoroutineScope()
     var foto by remember { mutableStateOf<File?>(null) }; var hasil by remember { mutableStateOf<HasilFoto?>(null) }; var sibuk by remember { mutableStateOf(false) }; var galat by remember { mutableStateOf<String?>(null) }
     fun olah(u: Uri) { sibuk = true; galat = null; lingkup.launch {
         try { val f = withContext(Dispatchers.IO) { siapkan(k, u) }; val h = runCatching { PembacaFoto.baca(bacaTeks(k, f)) }.getOrElse { PembacaFoto.baca(emptyList()) }; hasil = h; foto = f } catch (e: Exception) { galat = "Foto tidak bisa dibuka. Coba foto ulang." }
         sibuk = false
     } }
+    LaunchedEffect(Unit) { awal?.let { n -> File(Gudang.folderFoto(k), n).takeIf { it.exists() }?.let { olah(Uri.fromFile(it)) } } }
+    SideEffect { catat(foto) }
     val galeri = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) olah(u) }
     val f = foto; val h = hasil
     if (f != null && h != null) { PeriksaFoto(d, f, h, { foto = null; hasil = null }, tutup); return }
     var boleh by remember { mutableStateOf(k.checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
     val izin = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { boleh = it; if (!it) galat = "Kamera belum diizinkan. Anda tetap bisa memilih foto dari galeri." }
-    LaunchedEffect(Unit) { if (!boleh) izin.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) { if (!boleh && awal == null) izin.launch(Manifest.permission.CAMERA) }
     val pemilik = LocalLifecycleOwner.current; val kamera = remember { LifecycleCameraController(k) }
     DisposableEffect(boleh) { if (boleh) runCatching { kamera.bindToLifecycle(pemilik) }.onFailure { galat = "Kamera tidak bisa dibuka. Pilih foto dari galeri." }; onDispose { kamera.unbind() } }
     Kepala("Foto") { tutup(null) }
@@ -275,8 +308,10 @@ fun PeriksaFoto(d: Data, f: File, h: HasilFoto, ulang: () -> Unit, tutup: (Strin
         val pesan = when (jenis) {
             0 -> { val n = nama.ifBlank { "Belanja" }; Gudang.ubah(k) { it.catatUang(Transaksi(0, JenisUang.KELUAR, jumlah, n, kat, dompet, null, if (tgl == hari) kini else tgl.pada(720), file)) }; "$n, ${rupiah(jumlah)}" }
             1 -> { val n = nama.ifBlank { "Tagihan" }; val ingat = maxOf(tempo.minusDays(1), hari).pada(540).let { if (it > kini) it else kini + 3_600_000 }
-                Gudang.ubah(k) { x -> x.simpanPengingat(Pengingat(0, "Bayar $n", "${rupiah(jumlah)}, jatuh tempo ${tempo.pendek()}", ingat, Tingkat.PENTING), kini).let { y ->
-                    if (bulanan && jumlah > 0) y.simpanRutin(UangRutin(0, n, jumlah, dompet = dompet, berikut = tempo.pada(540), ingatkanSehariSebelum = false)) else y }.let { y -> if (file != null) y.simpanCatatan(Catatan(0, "Tagihan $n", h.teks, foto = file), kini) else y } }; "Bayar $n, ${ingat.akrab()}" }
+                // Tagihan dan pengingatnya terhubung: "Sudah bayar" sekaligus mencatat uangnya.
+                Gudang.ubah(k) { x -> val y = x.simpanRutin(UangRutin(0, n, jumlah, dompet = dompet, ulang = if (bulanan) Ulang.BULANAN else Ulang.TIDAK, berikut = tempo.pada(540), ingatkanSehariSebelum = false))
+                    val z = y.simpanPengingat(Pengingat(0, "Bayar $n", "${rupiah(jumlah)}, jatuh tempo ${tempo.pendek()}", ingat, Tingkat.PENTING, tagihan = y.nomor), kini)
+                    if (file != null) z.simpanCatatan(Catatan(0, "Tagihan $n", h.teks, foto = file), kini) else z }; "Bayar $n, ${ingat.akrab()}" }
             else -> { val n = barang.trim().ifBlank { "Foto ${hari.pendek()}" }; Gudang.ubah(k) { it.simpanCatatan(Catatan(0, n, h.teks, foto = file), kini) }; n }
         }
         tutup("Tersimpan: $pesan")
@@ -291,12 +326,12 @@ fun PeriksaFoto(d: Data, f: File, h: HasilFoto, ulang: () -> Unit, tutup: (Strin
         Kartu {
             BarisIsi(nama, if (jenis == 0) "Nama toko" else "Nama tagihan") { nama = it }; Pemisah()
             Baris(if (jenis == 0) "Bayar pakai" else "Dibayar dari", nilai = d.dompet.firstOrNull { it.id == dompet }?.nama, panah = true) { nav.pilih("Dompet", d.dompet.map { it.nama }, d.dompet.indexOfFirst { it.id == dompet }) { dompet = d.dompet[it].id } }; Pemisah()
-            if (jenis == 0) { Baris("Kategori", nilai = kat, panah = true) { nav.pilih("Kategori", kategoriKeluar, kategoriKeluar.indexOf(kat)) { kat = kategoriKeluar[it] } }; Pemisah(); Baris("Tanggal", nilai = tgl.akrab(), panah = true) { nav.pilihTanggal("Tanggal", tgl) { tgl = it } } }
+            if (jenis == 0) { Baris("Kategori", nilai = kat, panah = true) { nav.pilih("Kategori", d.katKeluar, d.katKeluar.indexOf(kat)) { kat = d.katKeluar[it] } }; Pemisah(); Baris("Tanggal", nilai = tgl.akrab(), panah = true) { nav.pilihTanggal("Tanggal", tgl) { tgl = it } } }
             else { Baris("Jatuh tempo", nilai = tempo.akrab(), panah = true) { nav.pilihTanggal("Jatuh tempo", tempo) { tempo = it } }; Pemisah(); BarisSaklar("Ulangi setiap bulan", bulanan, ket = "Clue bertanya \"Sudah bayar?\" tiap bulan") { bulanan = it } }
             Pemisah(); BarisSaklar("Simpan fotonya", simpanFoto) { simpanFoto = it }
         }
         if (jenis == 0 && h.rincian.isNotEmpty()) { Label("Terbaca dari struk"); Kartu { h.rincian.take(30).forEachIndexed { i, (a, b) -> if (i > 0) Pemisah(); Baris(a, nilai = rupiah(b)) } } }
-        if (jenis == 1) Kaki("Diingatkan sehari sebelum jatuh tempo, lalu diulang sampai dijawab.")
+        if (jenis == 1) Kaki("Diingatkan sehari sebelum jatuh tempo, lalu diulang sampai dijawab. Setelah ditandai sudah bayar, uangnya langsung tercatat.")
         d.peringatanTabungan(dompet, jumlah)?.let { if (jenis == 0) Kaki(it, c.merahTeks) }
     }
     Spacer(Modifier.height(14.dp))

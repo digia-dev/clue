@@ -88,7 +88,7 @@ class LaporanPdf(private val c: Context, private val l: Laporan, private val d: 
     }
 
     private fun rutin() { bab("Keuangan rutin saat ini"); if (l.rutin.isEmpty()) paragraf("Belum ada yang rutin.", abu)
-        l.rutin.forEach { baris(it.nama, (if (it.masuk) "+" else "−") + rupiah(it.jumlah), "${it.ulang.label}, berikutnya ${it.berikut.hari().lengkap()}", if (it.masuk) hijau else hitam) } }
+        l.rutin.forEach { baris(it.nama, (if (it.masuk) "+" else "−") + rupiah(it.jumlah), "${if (it.ulang == Ulang.TIDAK) "Sekali" else it.ulang.label}, berikutnya ${it.berikut.hari().lengkap()}", if (it.masuk) hijau else hitam) } }
 
     private fun catatan() { bab("Catatan"); if (l.catatan.isEmpty()) paragraf("Tidak ada catatan pada rentang ini.", abu)
         l.catatan.forEach { x -> butuh(40f); val p = kuas(9f, abu); val t = x.diubah.hari().lengkap(); kananTeks(t, kanan, y + 14, p); val b = kuas(11f, hitam, true); k.drawText(potong(x.judul, b, kanan - tepi - p.measureText(t) - 14), tepi, y + 14, b); y += 21

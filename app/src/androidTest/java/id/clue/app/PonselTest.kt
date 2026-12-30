@@ -28,7 +28,7 @@ class PonselTest {
 
     @Test fun pdfBisaDibuka() {
         val h = LocalDate.now(); val d = (1..50).fold(Data()) { x, i -> x.catatUang(Transaksi(0, JenisUang.KELUAR, i * 1000L, "Belanja $i", "Tagihan", 1, null, h.pada(i))) }
-        val f = File(k.getExternalFilesDir(null), "uji.pdf"); f.outputStream().use { LaporanPdf(k, Laporan(d, h, h), d, Bagian.entries.toSet()).tulis(it) }
+        val f = File(k.cacheDir, "uji.pdf"); f.outputStream().use { LaporanPdf(k, Laporan(d, h, h), d, Bagian.entries.toSet()).tulis(it) }
         PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { assertTrue("${it.pageCount} halaman", it.pageCount >= 2) }
     }
 
@@ -70,5 +70,22 @@ class PonselTest {
         assertNotNull("tidak berbunyi", n); assertEquals("alarm", n!!.notification.channelId); assertTrue("terlambat ${n.postTime - w}", n.postTime - w in 0..60_000)
         k.sendBroadcast(android.content.Intent(k, Penerima::class.java).setAction(Penerima.SELESAI).putExtra(Penerima.ID, p.id)); Thread.sleep(4000)
         assertNotNull(Gudang.kini.pengingat.first { it.id == p.id }.selesaiPada)
+    }
+
+    /** Butuh izin lokasi dan "appops set id.clue.app android:mock_location allow". Tanpa itu dilewati. */
+    @Test fun tibaDiTempatBerbunyi() {
+        org.junit.Assume.assumeTrue(Lokasi.izinPenuh(k) && Lokasi.nyala(k))
+        val p = Gudang.ubah(k) { it.copy(tempat = listOf(Tempat(900, "Rumah", -6.2, 106.8))).simpanPengingat(Pengingat(0, "Uji tempat", tempat = 900), kini) }.pengingat.first { it.judul == "Uji tempat" }
+        val lm = k.getSystemService(android.location.LocationManager::class.java); val f = "fused"
+        try { lm.addTestProvider(f, false, false, false, false, true, true, true, 1, 1) } catch (_: SecurityException) { org.junit.Assume.assumeTrue("posisi tiruan tidak diizinkan", false) }
+        fun di(a: Double, b: Double) { lm.setTestProviderLocation(f, android.location.Location(f).apply { latitude = a; longitude = b; accuracy = 10f; time = kini; elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos() }); Thread.sleep(2500) }
+        fun tiba() = Gudang.kini.pengingat.first { it.id == p.id }.sudahTiba
+        try {
+            lm.setTestProviderEnabled(f, true)
+            repeat(3) { di(-6.9, 107.6) }; assertFalse(tiba())
+            val habis = kini + 40_000; while (kini < habis && !tiba()) di(-6.2, 106.8)
+            assertTrue(tiba()); val nm = k.getSystemService(NotificationManager::class.java); Thread.sleep(1500); assertTrue(nm.activeNotifications.any { it.id == p.id.toInt() })
+        } finally { lm.removeTestProvider(f) }
+        Gudang.ubah(k) { it.copy(pengingat = it.pengingat.filter { x -> x.id != p.id }, tempat = emptyList()) }
     }
 }

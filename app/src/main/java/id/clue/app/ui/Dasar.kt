@@ -44,6 +44,7 @@ import id.clue.app.R
 import kotlinx.coroutines.launch
 import id.clue.app.data.rupiah
 import id.clue.app.data.ribuan
+import id.clue.app.data.samarkan
 
 /** Warna sistem iOS 17, terang dan gelap. */
 class Warna(val gelap: Boolean) {
@@ -68,8 +69,9 @@ fun gaya(ukuran: Int, tebal: FontWeight, warna: Color, rata: TextAlign = TextAli
 )
 
 @Composable
-fun T(teks: String, ukuran: Int = 17, tebal: FontWeight = B4, warna: Color = c.teks, modifier: Modifier = Modifier, maks: Int = Int.MAX_VALUE, rata: TextAlign = TextAlign.Start) =
-    BasicText(teks, modifier, gaya(ukuran, tebal, warna, rata), maxLines = maks, overflow = TextOverflow.Ellipsis)
+fun T(teks: String, ukuran: Int = 17, tebal: FontWeight = B4, warna: Color = c.teks, modifier: Modifier = Modifier, maks: Int = Int.MAX_VALUE, rata: TextAlign = TextAlign.Start, asli: Boolean = false) =
+    // Keterangan paling kecil 15, supaya mudah dibaca. Ukuran asli hanya untuk tempat yang sempit.
+    BasicText(teks, modifier, gaya(if (asli) ukuran else maxOf(ukuran, 15), tebal, warna, rata), maxLines = maks, overflow = TextOverflow.Ellipsis)
 
 @Composable
 fun Gambar(ikon: String, warna: Color, ukuran: Dp = 22.dp, tebal: Float = 2.2f, modifier: Modifier = Modifier) {
@@ -80,6 +82,11 @@ fun Gambar(ikon: String, warna: Color, ukuran: Dp = 22.dp, tebal: Float = 2.2f, 
         }
     }
 }
+
+val LocalSamar = staticCompositionLocalOf { false }
+/** Nominal untuk ditampilkan, tertutup kalau pengguna menyembunyikannya. */
+@Composable fun uang(n: Long): String = if (LocalSamar.current) "Rp••••" else rupiah(n)
+@Composable fun samar(s: String): String = if (LocalSamar.current) s.samarkan() else s
 
 /** Sentuhan ala iOS: memudar saat ditekan, tanpa riak. */
 @Composable
@@ -144,7 +151,7 @@ fun Segmen(pilihan: List<String>, kini: Int, modifier: Modifier = Modifier, ubah
         Row(Modifier.fillMaxSize()) {
             pilihan.forEachIndexed { i, t ->
                 Box(Modifier.weight(1f).fillMaxHeight().selectable(i == kini, remember { MutableInteractionSource() }, null, role = Role.Tab) { ubah(i) }, Alignment.Center) {
-                    T(t, 14, if (i == kini) B6 else B5, maks = 1)
+                    T(t, 14, if (i == kini) B6 else B5, maks = 1, asli = true)
                 }
             }
         }

@@ -36,8 +36,8 @@ object Surat {
     )
 
     /** Menunggu internet, lalu mengirim. Kalau gagal, dicoba lagi oleh Android. */
-    fun kirim(c: Context, judul: String, isi: String) {
-        val b = PersistableBundle().apply { putString("judul", judul); putString("isi", isi) }
+    fun kirim(c: Context, judul: String, isi: String, ke: String? = null) {
+        val b = PersistableBundle().apply { putString("judul", judul); putString("isi", isi); if (ke != null) putString("ke", ke) }
         c.getSystemService(JobScheduler::class.java).schedule(
             JobInfo.Builder(1000 + (UUID.randomUUID().hashCode() and 0xFFFFF), ComponentName(c, TugasSurat::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setExtras(b).setBackoffCriteria(60_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build()
@@ -94,7 +94,7 @@ class TugasSurat : JobService() {
         if (!s.email || sandi.isNullOrBlank()) return false
         Thread {
             val ulangi = try {
-                Surat.kirimSekarang(s.emailPengirim, sandi, s.emailTujuan.ifBlank { s.emailPengirim }, p.extras.getString("judul").orEmpty(), p.extras.getString("isi").orEmpty()); false
+                Surat.kirimSekarang(s.emailPengirim, sandi, p.extras.getString("ke") ?: s.emailTujuan.ifBlank { s.emailPengirim }, p.extras.getString("judul").orEmpty(), p.extras.getString("isi").orEmpty()); false
             } catch (e: Surat.SandiDitolak) { false } catch (e: Exception) { Log.w("Clue", "Email belum terkirim: ${e.javaClass.simpleName}"); true }
             jobFinished(p, ulangi)
         }.start()

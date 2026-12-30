@@ -43,14 +43,20 @@ object Gudang {
     fun ubah(c: Context, segarkan: Boolean = true, f: (Data) -> Data): Data {
         siap(c)
         var tipis = emptyList<id.clue.app.data.Dompet>()
+        var boros = emptyList<Triple<String, Long, Long>>()
         val baru = synchronized(this) {
             val b = f(arus.value)
             val lama = arus.value
-            if (b != lama) { tulis(b); arus.value = b; if (b.transaksi != lama.transaksi) tipis = b.dompet.filter { w -> w.batas > 0 && b.saldo(w.id) < w.batas && lama.saldo(w.id) >= w.batas } }
+            if (b != lama) { tulis(b); arus.value = b; if (b.transaksi != lama.transaksi) tipis = b.dompet.filter { w -> w.batas > 0 && b.saldo(w.id) < w.batas && lama.saldo(w.id) >= w.batas }
+                if (b.transaksi != lama.transaksi && b.batasBelanja.isNotEmpty()) { val h = java.time.LocalDate.now(); boros = b.batasBelanja.mapNotNull { (kat, batas) ->
+                    val dulu = lama.belanjaBulan(kat, h); val kini = b.belanjaBulan(kat, h)
+                    if (batas > 0 && (dulu < batas && kini >= batas || dulu < batas * 8 / 10 && kini >= batas * 8 / 10)) Triple(kat, kini, batas) else null } }
+            }
             b
         }
-        if (segarkan) { segarkan(app); Kalender.sinkron(app) }
+        if (segarkan) { segarkan(app); Lokasi.atur(app, baru); Kalender.sinkron(app) }
         if (baru.setelan.notifikasi) tipis.forEach { Kabar.saldoTipis(app, it, baru.saldo(it.id)) }
+        if (baru.setelan.notifikasi) boros.forEach { (kat, n, batas) -> Kabar.batasBelanja(app, kat, n, batas) }
         return baru
     }
 
@@ -67,7 +73,8 @@ object Gudang {
     }
 
     fun cadangkan(c: Context, tujuan: Uri) {
-        val aliran = c.contentResolver.openOutputStream(tujuan) ?: error("Berkas tujuan tidak bisa dibuka")
+        // "wt" mengosongkan berkas lama dulu, supaya sisa cadangan yang lebih panjang tidak tertinggal.
+        val aliran = (runCatching { c.contentResolver.openOutputStream(tujuan, "wt") }.getOrNull() ?: c.contentResolver.openOutputStream(tujuan)) ?: error("Berkas tujuan tidak bisa dibuka")
         ZipOutputStream(aliran.buffered()).use { z ->
             z.putNextEntry(ZipEntry("clue.json")); z.write(json.encodeToString(kini).encodeToByteArray()); z.closeEntry()
             folderFoto(c).listFiles()?.forEach { f -> z.putNextEntry(ZipEntry("foto/${f.name}")); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
@@ -88,6 +95,7 @@ object Gudang {
         }
         val d = isi ?: error("Ini bukan cadangan Clue")
         sementara.listFiles()?.forEach { it.copyTo(File(folderFoto(c), it.name), overwrite = true) }
-        ubah(c) { d }
+        // Izin berkas cadangan hanya berlaku di ponsel yang memilihnya.
+        ubah(c) { x -> d.copy(setelan = d.setelan.copy(cadanganUri = x.setelan.cadanganUri, cadanganTerakhir = x.setelan.cadanganTerakhir, cadanganGagal = x.setelan.cadanganGagal)) }
     }
 }

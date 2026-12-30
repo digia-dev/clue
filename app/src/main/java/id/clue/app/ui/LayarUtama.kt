@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import id.clue.app.data.*
@@ -22,13 +23,26 @@ import java.time.LocalDate
 
 private val BAWAH = 110.dp
 
-/** Menandai selesai, dengan kesempatan mengurungkan. */
+/** Menandai selesai, dengan kesempatan mengurungkan. Untuk tagihan, nominalnya diperiksa dulu. */
 fun Nav.selesai(k: Context, p: Pengingat) {
-    val sebelum = Gudang.kini.pengingat.map { it.id }.toSet()
-    val d = Gudang.ubah(k) { it.selesaikan(p.id, System.currentTimeMillis()) }
+    val r = Gudang.kini.uangRutin.firstOrNull { it.id == p.tagihan }
+    if (r == null) beres(k, p, null) else tanyaNominal(if (r.masuk) "${r.nama} masuk" else "Bayar ${r.nama}", r) { beres(k, p, it) }
+}
+private fun Nav.beres(k: Context, p: Pengingat, nominal: Long?) {
+    Gudang.ubah(k) { it.selesaikanIngat(p.id, System.currentTimeMillis(), nominal) }
     Kabar.tutup(k, p.id)
-    val baru = d.pengingat.map { it.id }.filter { it !in sebelum }.toSet()
-    pesan = Pesan("Selesai: ${p.judul}", "Urungkan") { Gudang.ubah(k) { x -> x.copy(pengingat = x.pengingat.filter { it.id != p.id && it.id !in baru } + p) } }
+    pesan = Pesan(if (nominal != null) "${p.judul}: ${rupiah(nominal)} dicatat" else "Selesai: ${p.judul}", "Urungkan") { Gudang.ubah(k) { it.urungkan() } }
+}
+
+/** Nominal bisa berbeda tiap kali, misalnya listrik. */
+fun Nav.tanyaNominal(judul: String, r: UangRutin, simpan: (Long) -> Unit) {
+    lembar = {
+        var n by remember { mutableLongStateOf(r.jumlah) }
+        JudulLembar(judul, "Simpan") { if (n > 0) { lembar = null; simpan(n) } }
+        T("Ubah kalau nominalnya berbeda kali ini.", 15, warna = c.teks2)
+        KolomUang(n, "Nominal", Modifier.fillMaxWidth().padding(vertical = 22.dp), 34, B7, androidx.compose.ui.text.style.TextAlign.Center) { n = it }
+        Tombol("Simpan ${rupiah(n)}", Modifier.fillMaxWidth(), aktif = n > 0) { lembar = null; simpan(n) }
+    }
 }
 
 fun Nav.tunda(k: Context, p: Pengingat) {
@@ -48,8 +62,9 @@ fun Nav.pilihWaktu(awal: Long?, hasil: (Long) -> Unit) =
 fun BarisIngat(p: Pengingat, denganTanggal: Boolean = false) {
     val nav = LocalNav.current; val k = LocalContext.current
     val beres = p.selesaiPada != null
+    val tempat = if (p.menungguTempat) Gudang.kini.tempat.firstOrNull { it.id == p.tempat }?.nama else null
     Baris(
-        p.judul, listOfNotNull(p.alasan.ifBlank { null }, if (p.ulang != Ulang.TIDAK) "ulang ${p.ulang.label.lowercase()}" else null).joinToString(", "), coret = beres,
+        samar(p.judul), listOfNotNull(samar(p.alasan).ifBlank { null }, if (p.ulang != Ulang.TIDAK) p.ulangTeks() else null, tempat?.let { (if (p.saatPergi) "Saat pergi dari " else "Saat tiba di ") + it }).joinToString(". "), coret = beres,
         nilai = p.waktu?.let { if (denganTanggal) it.akrab() else it.jam() },
         warnaNilai = if (!beres && p.waktu != null && p.waktu < System.currentTimeMillis()) c.merahTeks else c.teks2,
         depan = {
@@ -70,20 +85,28 @@ fun <X> Daftar(isi: List<X>, kiri: androidx.compose.ui.unit.Dp = 52.dp, baris: @
 @Composable
 fun Kosong(teks: String, ket: String) = Kartu { Column(Modifier.padding(16.dp, 18.dp)) { T(teks, tebal = B6); T(ket, 15, warna = c.teks2, modifier = Modifier.padding(top = 3.dp)) } }
 
+/** Satu hal utama dan paling banyak tiga berikutnya. Sisanya dilipat, supaya tidak perlu dibaca semua. */
 @Composable
 fun Beranda(d: Data) {
     val nav = LocalNav.current; val k = LocalContext.current
     val hari = LocalDate.now(); val kini = System.currentTimeMillis()
-    val lewat = d.terlewat(hari); val hariIni = d.padaHari(hari)
-    val urut = (lewat + hariIni).filter { it.tingkat != Tingkat.KECIL }
+    val urut = (d.terlewat(hari) + d.padaHari(hari)).filter { it.tingkat != Tingkat.KECIL }
     val utama = urut.firstOrNull { it.waktu!! <= kini && it.tingkat >= Tingkat.PENTING } ?: urut.firstOrNull { it.waktu!! <= kini } ?: urut.firstOrNull()
         ?: d.aktif().filter { it.waktu != null && it.waktu > kini }.minByOrNull { it.waktu!! }
+    val lain = (urut + d.halKecil() + d.padaHari(hari.plusDays(1)) + d.aktif().filter { it.menungguTempat }).distinctBy { it.id }.filter { it.id != utama?.id }
+    val rapi = d.perluDirapikan()
+    val sisa = lain.drop(3)
+    var semua by remember { mutableStateOf(false) }
     val masalah = masalahIzin(k)
     Halaman("Apa sekarang?", hari.panjang(), kanan = "Pengaturan", onKanan = { nav.buka(Layar.Pengaturan) }, bawah = BAWAH) {
-        if (masalah.isNotEmpty()) item {
-            Kartu(Modifier.padding(bottom = 14.dp)) {
-                Baris("Clue belum bisa mengingatkan dengan pasti", masalah.joinToString(". ") { it.judul } + ".", ikon = Ikon.LONCENG, warnaIkon = c.jingga, panah = true, tebal = true) { nav.buka(Layar.AntiLupa) }
+        item {
+            Row(Modifier.fillMaxWidth().ketuk("Cari atau tanya Clue") { nav.buka(Layar.Cari) }.clip(RoundedCornerShape(12.dp)).background(c.isi).padding(horizontal = 12.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                Gambar(Ikon.CARI, c.teks2, 18.dp); Spacer(Modifier.width(9.dp)); T("Cari atau tanya Clue", warna = c.teks2, modifier = Modifier.weight(1f)); Gambar(Ikon.MIKROFON, c.biru, 22.dp)
             }
+            Spacer(Modifier.height(14.dp))
+        }
+        if (masalah.isNotEmpty()) item {
+            Kartu(Modifier.padding(bottom = 14.dp)) { Baris("Pengingat bisa tidak berbunyi", if (masalah.size == 1) masalah[0].judul else "${masalah.size} izin perlu dinyalakan", ikon = Ikon.LONCENG, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.AntiLupa) } }
         }
         item {
             if (utama == null) Kosong("Belum ada yang harus diingat", "Ketuk tombol tambah, lalu ucapkan apa saja yang terlintas.")
@@ -91,40 +114,47 @@ fun Beranda(d: Data) {
                 Column(Modifier.padding(16.dp)) {
                     val telat = utama.waktu!! < kini
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        T(if (telat) "Terlewat, ${utama.waktu.akrab()}" else "Berikutnya, ${utama.waktu.akrab()}", 15, B6, if (telat) c.merahTeks else c.biru, Modifier.weight(1f))
+                        T(if (telat) "Terlewat, ${utama.waktu.akrab()}" else "Berikutnya, ${utama.waktu.akrab()}", 16, B6, if (telat) c.merahTeks else c.biru, Modifier.weight(1f))
                         if (utama.tingkat >= Tingkat.PENTING) Cap(utama.tingkat.label)
                     }
-                    T(utama.judul, 25, B7, modifier = Modifier.ketuk { nav.buka(Layar.UbahPengingat(utama.id)) }.fillMaxWidth().padding(top = 3.dp))
-                    if (utama.alasan.isNotBlank()) T(utama.alasan, 16, warna = c.teks2)
+                    T(samar(utama.judul), 26, B7, modifier = Modifier.ketuk { nav.buka(Layar.UbahPengingat(utama.id)) }.fillMaxWidth().padding(top = 3.dp))
+                    if (utama.alasan.isNotBlank()) T(samar(utama.alasan), 17, warna = c.teks2)
                     Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
-                        Tombol("Selesai", Modifier.weight(1f)) { nav.selesai(k, utama) }
+                        Tombol(if (utama.tagihan != null) "Sudah bayar" else "Selesai", Modifier.weight(1f)) { nav.selesai(k, utama) }
                         Tombol("Tunda", Modifier.weight(1f), kedua = true) { nav.tunda(k, utama) }
                     }
                 }
             }
         }
-        val lain = urut.filter { it.id != utama?.id }
-        if (lain.isNotEmpty()) item { Judul(if (lain.any { it.waktu!! < kini }) "Juga hari ini" else "Nanti hari ini"); Daftar(lain) { BarisIngat(it, it.waktu!!.hari() != hari) } }
-        val kecil = d.halKecil()
-        if (kecil.isNotEmpty()) item { Judul("Hal kecil"); Daftar(kecil) { BarisIngat(it) } }
-        val rapi = d.perluDirapikan()
-        if (rapi.isNotEmpty()) item {
-            Judul("Perlu dirapikan")
-            Daftar(rapi, 58.dp) { p -> Baris(p.judul, "Dicatat ${p.dibuat.hari().akrab().lowercase()}", "Kapan?", Ikon.CATATAN, c.kuning, panah = true) { nav.pilihWaktu(null) { w -> Gudang.ubah(k) { it.simpanPengingat(p.copy(waktu = w), System.currentTimeMillis()) } } } }
+        if (d.draf.isNotEmpty()) item {
+            Judul("Belum disimpan")
+            Daftar(d.draf, 58.dp) { x -> Baris(samar(x.judul()), "Dari ${x.pada.akrab().lowercase()}", ikon = if (x.foto != null) Ikon.FOTO else if (x.cara == CatatActivity.UANG) Ikon.TUNAI else Ikon.PAPAN, warnaIkon = c.jingga, panah = true) {
+                nav.pilih("Belum disimpan", listOf("Lanjutkan", "Buang"), -1) { i -> if (i == 0) k.startActivity(CatatActivity.niat(k, x.cara, x.id)) else { Gudang.ubah(k) { it.copy(draf = it.draf.filter { y -> y.id != x.id }) }; nav.pesan = Pesan("Draf dibuang", "Urungkan") { Gudang.ubah(k) { it.simpanDraf(x) } } } }
+            } }
         }
-        val besok = d.padaHari(hari.plusDays(1))
-        if (besok.isNotEmpty()) item { Judul("Besok"); Daftar(besok) { BarisIngat(it) } }
-        if (d.setelan.kalenderTampil) item { DaftarAcara(3) }
+        if (d.usulan.isNotEmpty()) item {
+            Spacer(Modifier.height(14.dp))
+            Kartu { Baris("${d.usulan.size} transaksi perlu diperiksa", "Dari notifikasi ${d.usulan.map { it.asal }.distinct().take(2).joinToString(" dan ")}", ikon = Ikon.TUNAI, warnaIkon = c.hijau, panah = true) { nav.buka(Layar.UsulanUang) } }
+        }
+        if (lain.isNotEmpty()) item { Judul("Berikutnya"); Daftar(lain.take(3)) { BarisIngat(it, it.waktu?.hari() != hari) } }
+        if (sisa.isNotEmpty() || rapi.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(12.dp))
+                Kartu { Baris(if (semua) "Sembunyikan" else "Lihat ${sisa.size + rapi.size} lagi", if (!semua && rapi.isNotEmpty()) "${rapi.size} belum punya waktu" else null, warnaJudul = c.biru, belakang = { Gambar(Ikon.PANAH, c.biru, 18.dp, 2.6f, Modifier.graphicsLayer { rotationZ = if (semua) -90f else 90f }) }) { semua = !semua } }
+            }
+            if (semua && sisa.isNotEmpty()) item { Spacer(Modifier.height(12.dp)); Daftar(sisa) { BarisIngat(it, it.waktu?.hari() != hari) } }
+            if (semua && rapi.isNotEmpty()) item {
+                Judul("Perlu dirapikan")
+                Daftar(rapi, 58.dp) { p -> Baris(samar(p.judul), "Dicatat ${p.dibuat.hari().akrab().lowercase()}", "Kapan?", Ikon.CATATAN, c.kuning, panah = true) { nav.pilihWaktu(null) { w -> Gudang.ubah(k) { it.simpanPengingat(p.copy(waktu = w), System.currentTimeMillis()) } } } }
+            }
+        }
+        if (d.setelan.kalenderTampil) item { DaftarAcara(1) }
         item {
-            Judul("Ringkasan")
+            Judul("Hari ini")
             Kartu {
-                Baris("Bebas dipakai", nilai = rupiah(d.bebas), ikon = Ikon.TUNAI, warnaIkon = c.hijau, panah = true) { nav.bagianUang = 0; nav.tab = 2 }
+                Baris("Uang keluar", nilai = uang(d.keluarPada(hari)), ikon = Ikon.KARTU, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.SemuaTransaksi) }
                 Pemisah(58.dp)
-                Baris("Keluar hari ini", nilai = rupiah(d.keluarPada(hari)), ikon = Ikon.KARTU, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.SemuaTransaksi) }
-                Pemisah(58.dp)
-                Baris("Catatan", nilai = "${d.catatan.size}", ikon = Ikon.CATATAN, warnaIkon = c.kuning, panah = true) { nav.tab = 3 }
-                Pemisah(58.dp)
-                Baris("Tinjauan hari ini", nilai = if (d.malamDiisi >= hari.toEpochDay()) "Sudah" else "Belum", ikon = Ikon.BULAN, warnaIkon = c.nila, panah = true) { nav.buka(Layar.Malam) }
+                Baris("Tinjauan malam", nilai = if (d.malamDiisi >= hari.toEpochDay()) "Sudah" else "Belum", ikon = Ikon.BULAN, warnaIkon = c.nila, panah = true) { nav.buka(Layar.Malam) }
             }
         }
     }
@@ -140,7 +170,7 @@ fun HalamanPengingat(d: Data) {
             add("Terlewat" to d.terlewat(hari)); add("Hari ini" to d.padaHari(hari)); add("Besok" to d.padaHari(hari.plusDays(1)))
             d.aktif().filter { it.waktu != null && it.waktu.hari() > hari.plusDays(1) }.sortedBy { it.waktu }
                 .groupBy { val h = it.waktu!!.hari(); if (h <= hari.plusDays(6)) "Minggu ini" else namaBulan[h.monthValue - 1] + if (h.year != hari.year) " ${h.year}" else "" }.forEach { add(it.key to it.value) }
-            add("Tanpa waktu" to d.aktif().filter { it.waktu == null })
+            add("Menunggu tempat" to d.aktif().filter { it.menungguTempat && it.waktu == null }); add("Tanpa waktu" to d.aktif().filter { it.waktu == null && !it.menungguTempat })
         }
         1 -> d.aktif().filter { it.ulang != Ulang.TIDAK }.sortedBy { it.waktu }.groupBy { it.ulang }.toSortedMap().map { "Setiap " + mapOf(Ulang.HARIAN to "hari", Ulang.MINGGUAN to "minggu", Ulang.BULANAN to "bulan", Ulang.TAHUNAN to "tahun")[it.key] to it.value }
         else -> d.pengingat.filter { it.selesaiPada != null }.sortedByDescending { it.selesaiPada }.take(200).groupBy { it.selesaiPada!!.hari().akrab() }.map { it.key to it.value }
@@ -172,7 +202,11 @@ fun HalamanUang(d: Data) {
     val nav = LocalNav.current
     val b = nav.bagianUang
     val kanan = listOf("Catat", "Tambah Dompet", "Tambah Tabungan", "Tambah Rutin")[b]
-    Halaman("Keuangan", kanan = kanan, onKanan = { nav.buka(listOf(Layar.UbahUang(0), Layar.UbahDompet(0), Layar.UbahTabungan(0), Layar.UbahRutin(0))[b]) }, bawah = BAWAH) {
+    Halaman("Keuangan", kanan = kanan, onKanan = { nav.buka(listOf(Layar.UbahUang(0), Layar.UbahDompet(0), Layar.UbahTabungan(0), Layar.UbahRutin(0))[b]) }, bawah = BAWAH, tombol = {
+        val k = LocalContext.current; val tutup = d.setelan.sembunyiUang
+        Box(Modifier.size(48.dp).ketuk(if (tutup) "Tampilkan nominal" else "Sembunyikan nominal") { Gudang.ubah(k) { it.copy(setelan = it.setelan.copy(sembunyiUang = !tutup)) } }, Alignment.Center) { Gambar(Ikon.MATA, if (tutup) c.teks2 else c.biru, 24.dp) }
+        Spacer(Modifier.width(8.dp))
+    }) {
         item { Segmen(listOf("Ringkasan", "Dompet", "Tabungan", "Rutin"), b) { nav.bagianUang = it }; Spacer(Modifier.height(14.dp)) }
         when (b) {
             0 -> item { RingkasanUang(d) }
@@ -196,7 +230,7 @@ fun BarisTransaksi(d: Data, t: Transaksi) {
     val (ikon, warna) = kategoriTampil(if (t.jenis == JenisUang.PINDAH) "Pindah" else t.kategori, t.jenis == JenisUang.MASUK)
     val dompet = d.dompet.firstOrNull { it.id == t.dompet }?.nama ?: "Dompet"
     val ket = if (t.jenis == JenisUang.PINDAH) "$dompet ke ${d.dompet.firstOrNull { it.id == t.keDompet }?.nama ?: "dompet"}" else dompet
-    Baris(t.nama, "${t.waktu.hari().akrab()}, $ket", if (t.jenis == JenisUang.PINDAH) rupiah(t.jumlah) else (if (masuk) "+" else "−") + rupiah(kotlin.math.abs(t.jumlah)), ikon, warna, true, warnaNilai = if (masuk) c.masuk else c.teks) { nav.buka(Layar.UbahUang(t.id)) }
+    Baris(t.nama, "${t.waktu.hari().akrab()}, $ket", if (t.jenis == JenisUang.PINDAH) uang(t.jumlah) else (if (masuk) "+" else "−") + uang(kotlin.math.abs(t.jumlah)), ikon, warna, true, warnaNilai = if (masuk) c.masuk else c.teks) { nav.buka(Layar.UbahUang(t.id)) }
 }
 
 @Composable
@@ -205,15 +239,16 @@ private fun RingkasanUang(d: Data) = Column {
     val bulan = d.transaksi.filter { it.waktu.hari().let { h -> h.year == hari.year && h.monthValue == hari.monthValue } }
     val keluar = bulan.filter { it.jenis == JenisUang.KELUAR }; val masuk = bulan.filter { it.jenis == JenisUang.MASUK }.sumOf { it.jumlah }
     Kartu { Column(Modifier.padding(16.dp)) {
-        T("Bebas dipakai", 15, warna = c.teks2); T(rupiah(d.bebas), 34, B7, if (d.bebas < 0) c.merahTeks else c.teks)
+        T("Bebas dipakai", 15, warna = c.teks2); T(uang(d.bebas), 34, B7, if (d.bebas < 0) c.merahTeks else c.teks)
         Spacer(Modifier.height(10.dp)); Pemisah(0.dp)
-        DuaAngka("Total uang", rupiah(d.totalUang), "Disisihkan", rupiah(d.disisihkan))
-        DuaAngka("Masuk ${namaBulan[hari.monthValue - 1]}", rupiah(masuk), "Keluar ${namaBulan[hari.monthValue - 1]}", rupiah(keluar.sumOf { it.jumlah }), c.masuk)
+        DuaAngka("Total uang", uang(d.totalUang), "Disisihkan", uang(d.disisihkan))
+        DuaAngka("Masuk ${namaBulan[hari.monthValue - 1]}", uang(masuk), "Keluar ${namaBulan[hari.monthValue - 1]}", uang(keluar.sumOf { it.jumlah }), c.masuk)
     } }
     if (d.dompet.all { d.saldo(it.id) == 0L } && d.transaksi.isEmpty()) {
         Spacer(Modifier.height(14.dp))
         Kartu { Baris("Isi saldo dompet dulu", "Supaya sisa uang Anda dihitung dengan benar.", ikon = Ikon.TUNAI, warnaIkon = c.hijau, panah = true) { nav.bagianUang = 1 } }
     }
+    if (d.usulan.isNotEmpty()) { Spacer(Modifier.height(12.dp)); Kartu { Baris("${d.usulan.size} transaksi perlu diperiksa", "Dari notifikasi bank dan dompet digital", ikon = Ikon.TUNAI, warnaIkon = c.hijau, panah = true) { nav.buka(Layar.UsulanUang) } } }
     Spacer(Modifier.height(12.dp))
     Kartu { Baris("Laporan", "Pilih rentang, lalu simpan sebagai PDF", ikon = Ikon.CATATAN, warnaIkon = c.nila, panah = true) { nav.buka(Layar.Laporan) } }
     Judul("Dompet", "${d.dompet.size} dompet") { nav.bagianUang = 1 }
@@ -222,7 +257,7 @@ private fun RingkasanUang(d: Data) = Column {
             baris.forEach { w ->
                 Row(Modifier.weight(1f).ketuk { nav.buka(Layar.RincianDompet(w.id)) }.clip(RoundedCornerShape(12.dp)).background(c.kartu).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Lencana(ikonDompet(w.ikon), Color(w.warna), true, 34.dp); Spacer(Modifier.width(10.dp))
-                    Column { T(w.nama, 14, warna = c.teks2, maks = 1); T(rupiah(d.saldo(w.id)), 15, B6, maks = 1) }
+                    Column { T(w.nama, 14, warna = c.teks2, maks = 1); T(uang(d.saldo(w.id)), 15, B6, maks = 1) }
                 }
             }
             if (baris.size == 1) Spacer(Modifier.weight(1f))
@@ -235,13 +270,20 @@ private fun RingkasanUang(d: Data) = Column {
                 Column { Row { T(t.nama, 15, modifier = Modifier.weight(1f)); T("${(b * 100).toInt()}%", 15, warna = c.teks2) }; Spacer(Modifier.height(6.dp)); Batang(b, Color(t.warna)) } }
         } }
     }
-    if (keluar.isNotEmpty()) {
-        Judul("Pengeluaran ${namaBulan[hari.monthValue - 1]}")
-        val per = keluar.groupBy { it.kategori }.map { it.key to it.value.sumOf(Transaksi::jumlah) }.sortedByDescending { it.second }
-        Kartu { Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
-            per.forEach { (n, j) -> Column { Row { T(n, 15, modifier = Modifier.weight(1f)); T(rupiah(j), 15) }; Spacer(Modifier.height(6.dp)); Batang(j.toFloat() / per[0].second, c.biru) } }
-        } }
-    }
+    val per = keluar.groupBy { it.kategori }.mapValues { it.value.sumOf(Transaksi::jumlah) } + d.batasBelanja.keys.filter { x -> keluar.none { it.kategori == x } }.associateWith { 0L }
+    Judul("Pengeluaran ${namaBulan[hari.monthValue - 1]}", "Atur batas") { nav.buka(Layar.KategoriAtur) }
+    if (per.isEmpty()) Kosong("Belum ada pengeluaran", "Ketuk Atur batas untuk membuat kategori dan batas belanja sebulan.")
+    else Kartu { Column(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp)) {
+        val besar = per.values.max().coerceAtLeast(1)
+        per.toList().sortedByDescending { it.second }.forEach { (n, j) ->
+            val batas = d.batasBelanja[n] ?: 0
+            Column {
+                Row { T(n, 16, modifier = Modifier.weight(1f)); T(uang(j), 16, if (batas in 1..j) B6 else B4, if (batas in 1..j) c.merahTeks else c.teks) }
+                Spacer(Modifier.height(6.dp)); Batang(j.toFloat() / if (batas > 0) batas else besar, if (batas == 0L) c.biru else if (j >= batas) c.merah else if (j >= batas * 8 / 10) c.jingga else c.hijau)
+                if (batas > 0) T(if (j >= batas) "Lewat ${uang(j - batas)} dari batas ${uang(batas)}" else "Sisa ${uang(batas - j)} dari ${uang(batas)}", 15, warna = if (j >= batas) c.merahTeks else c.teks2, modifier = Modifier.padding(top = 5.dp))
+            }
+        }
+    } }
     Judul("Transaksi", if (d.transaksi.isNotEmpty()) "Lihat Semua" else null) { nav.buka(Layar.SemuaTransaksi) }
     if (d.transaksi.isEmpty()) Kosong("Belum ada transaksi", "Contoh: \"kopi 20 ribu pakai gopay\".") else Daftar(d.transaksi.take(8), 64.dp) { BarisTransaksi(d, it) }
 }
@@ -251,7 +293,7 @@ fun SemuaTransaksi(d: Data, dompet: Long? = null) {
     val nav = LocalNav.current; val k = LocalContext.current
     val w = d.dompet.firstOrNull { it.id == dompet }
     val isi = d.transaksi.filter { dompet == null || it.dompet == dompet || it.keDompet == dompet }.groupBy { it.waktu.hari() }.toList()
-    Halaman(w?.nama ?: "Transaksi", w?.let { "Saldo ${rupiah(d.saldo(it.id))}" }, "Kembali", if (w != null) "Atur" else "Catat", { nav.buka(if (w != null) Layar.UbahDompet(w.id) else Layar.UbahUang(0)) }) {
+    Halaman(w?.nama ?: "Transaksi", w?.let { "Saldo ${uang(d.saldo(it.id))}" }, "Kembali", if (w != null) "Atur" else "Catat", { nav.buka(if (w != null) Layar.UbahDompet(w.id) else Layar.UbahUang(0)) }) {
         if (w != null) item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Tombol("Pindahkan uang", Modifier.weight(1f)) { nav.buka(Layar.Pindah) }
@@ -275,7 +317,7 @@ fun Nav.cocokkan(k: Context, w: Dompet) {
 @Composable
 private fun DaftarDompet(d: Data) = Column {
     val nav = LocalNav.current; val k = LocalContext.current
-    T("Total semua dompet", 15, warna = c.teks2, modifier = Modifier.padding(start = 4.dp)); T(rupiah(d.totalUang), 32, B7, modifier = Modifier.padding(start = 4.dp))
+    T("Total semua dompet", 15, warna = c.teks2, modifier = Modifier.padding(start = 4.dp)); T(uang(d.totalUang), 32, B7, modifier = Modifier.padding(start = 4.dp))
     T("Dihitung dari yang Anda catat", 14, warna = c.teks2, modifier = Modifier.padding(start = 4.dp))
     Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
         Tombol("Pindahkan", Modifier.weight(1f), Ikon.TUKAR, aktif = d.dompet.size > 1) { nav.buka(Layar.Pindah) }
@@ -286,7 +328,7 @@ private fun DaftarDompet(d: Data) = Column {
         Judul(j)
         Daftar(isi, 64.dp) { w ->
             Baris(w.nama, listOfNotNull(when (w.jenis) { JenisDompet.TUNAI -> "Tunai"; JenisDompet.BANK -> "Rekening"; JenisDompet.DIGITAL -> "Dompet digital"; JenisDompet.KARTU -> "Kartu" }, if (w.id == d.setelan.dompetUtama) "utama" else null, if (!w.dihitung) "tidak dihitung" else null).joinToString(", "),
-                rupiah(d.saldo(w.id)), ikonDompet(w.ikon), Color(w.warna), true, warnaNilai = c.teks) { nav.buka(Layar.RincianDompet(w.id)) }
+                uang(d.saldo(w.id)), ikonDompet(w.ikon), Color(w.warna), true, warnaNilai = c.teks) { nav.buka(Layar.RincianDompet(w.id)) }
         }
     }
     Spacer(Modifier.height(14.dp)); TambahLain("Tambah dompet lain") { nav.buka(Layar.UbahDompet(0)) }
@@ -298,7 +340,7 @@ fun TambahLain(teks: String, onClick: () -> Unit) = Kartu { Baris(teks, warnaJud
 @Composable
 private fun DaftarTabungan(d: Data) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     val nav = LocalNav.current; val k = LocalContext.current; val hari = LocalDate.now()
-    Column(Modifier.padding(start = 4.dp)) { T("Sudah disisihkan", 15, warna = c.teks2); T(rupiah(d.disisihkan), 32, B7) }
+    Column(Modifier.padding(start = 4.dp)) { T("Sudah disisihkan", 15, warna = c.teks2); T(uang(d.disisihkan), 32, B7) }
     if (d.tabungan.isEmpty()) {
         Kosong("Belum ada tabungan", "Pilih salah satu di bawah, atau buat sendiri.")
         listOf(Triple("Dana darurat", "perisai", 0xFFC4281C), Triple("Persalinan", "hati", 0xFFD6246E)).forEach { (n, i, w) ->
@@ -310,9 +352,9 @@ private fun DaftarTabungan(d: Data) = Column(verticalArrangement = Arrangement.s
         Kartu(Modifier.ketuk { nav.buka(Layar.UbahTabungan(t.id)) }) { Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) { Lencana(ikonDompet(t.ikon), Color(t.warna), true, 36.dp); Spacer(Modifier.width(12.dp)); T(t.nama, 18, B6, modifier = Modifier.weight(1f)); T("${(b * 100).toInt()}%", 20, B7) }
             Spacer(Modifier.height(12.dp)); Batang(b, Color(t.warna), 9.dp); Spacer(Modifier.height(10.dp))
-            T("${rupiah(t.terkumpul)} dari ${rupiah(t.target)}", 15)
+            T("${uang(t.terkumpul)} dari ${uang(t.target)}", 15)
             val per = t.perBulan(hari)
-            T(if (t.terkumpul >= t.target) "Sudah tercapai" else if (per != null) "${rupiah(per)} per bulan supaya tercapai ${LocalDate.ofEpochDay(t.tenggat!!).let { "${namaBulan[it.monthValue - 1]} ${it.year}" }}" else "Tanpa batas waktu", 14, warna = c.teks2)
+            T(if (t.terkumpul >= t.target) "Sudah tercapai" else if (per != null) "${uang(per)} per bulan supaya tercapai ${LocalDate.ofEpochDay(t.tenggat!!).let { "${namaBulan[it.monthValue - 1]} ${it.year}" }}" else "Tanpa batas waktu", 14, warna = c.teks2)
             Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(10.dp)) {
                 Tombol("Sisihkan", Modifier.weight(1f), tinggi = 44.dp) { nav.sisih(k, t, true) }
                 Tombol("Pakai", Modifier.weight(1f), kedua = true, tinggi = 44.dp, aktif = t.terkumpul > 0) { nav.sisih(k, t, false) }
@@ -340,22 +382,22 @@ private fun DaftarRutin(d: Data) = Column {
     val nav = LocalNav.current; val k = LocalContext.current; val kini = System.currentTimeMillis()
     fun kali(u: Ulang) = when (u) { Ulang.HARIAN -> 30.0; Ulang.MINGGUAN -> 52 / 12.0; Ulang.BULANAN -> 1.0; Ulang.TAHUNAN -> 1 / 12.0; Ulang.TIDAK -> 0.0 }
     val masuk = d.uangRutin.filter { it.masuk }.sumOf { it.jumlah * kali(it.ulang) }.toLong(); val keluar = d.uangRutin.filter { !it.masuk }.sumOf { it.jumlah * kali(it.ulang) }.toLong()
-    Kartu { Column(Modifier.padding(16.dp)) { T("Sisa sebulan setelah semua yang rutin", 15, warna = c.teks2); T(rupiah(masuk - keluar), 30, B7); Spacer(Modifier.height(8.dp)); Pemisah(0.dp); DuaAngka("Masuk rutin", rupiah(masuk), "Keluar rutin", rupiah(keluar), c.masuk) } }
+    Kartu { Column(Modifier.padding(16.dp)) { T("Sisa sebulan setelah semua yang rutin", 15, warna = c.teks2); T(uang(masuk - keluar), 30, B7); Spacer(Modifier.height(8.dp)); Pemisah(0.dp); DuaAngka("Masuk rutin", uang(masuk), "Keluar rutin", uang(keluar), c.masuk) } }
     val tunggu = d.uangRutin.filter { it.berikut <= kini }
     if (tunggu.isNotEmpty()) {
         Judul("Sudah waktunya")
         tunggu.forEach { r -> Kartu(Modifier.padding(bottom = 10.dp)) { Column(Modifier.padding(16.dp)) {
-            T(if (r.masuk) "${r.nama} sudah masuk?" else "Sudah bayar ${r.nama}?", 18, B6); T("${rupiah(r.jumlah)}, ${r.berikut.hari().akrab()}", 15, warna = c.teks2)
+            T(if (r.masuk) "${r.nama} sudah masuk?" else "Sudah bayar ${r.nama}?", 18, B6); T("${uang(r.jumlah)}, ${r.berikut.hari().akrab()}", 15, warna = c.teks2)
             Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(10.dp)) {
-                Tombol("Sudah", Modifier.weight(1f), tinggi = 44.dp) { Gudang.ubah(k) { it.bayarRutin(r.id, System.currentTimeMillis()) }; Kabar.tutup(k, r.id); nav.pesan = Pesan("${r.nama} dicatat") }
+                Tombol("Sudah", Modifier.weight(1f), tinggi = 44.dp) { nav.tanyaNominal(if (r.masuk) "${r.nama} masuk" else "Bayar ${r.nama}", r) { n -> Gudang.ubah(k) { it.bayarRutin(r.id, System.currentTimeMillis(), n) }; Kabar.tutup(k, r.id); nav.pesan = Pesan("${r.nama}, ${rupiah(n)} dicatat") } }
                 Tombol("Lewati", Modifier.weight(1f), kedua = true, tinggi = 44.dp) { Gudang.ubah(k) { it.lewatiRutin(r.id) }; Kabar.tutup(k, r.id) }
             }
         } } }
     }
-    listOf(Ulang.HARIAN to "Setiap hari", Ulang.MINGGUAN to "Setiap minggu", Ulang.BULANAN to "Setiap bulan", Ulang.TAHUNAN to "Setiap tahun").forEach { (u, j) ->
+    listOf(Ulang.TIDAK to "Sekali bayar", Ulang.HARIAN to "Setiap hari", Ulang.MINGGUAN to "Setiap minggu", Ulang.BULANAN to "Setiap bulan", Ulang.TAHUNAN to "Setiap tahun").forEach { (u, j) ->
         val isi = d.uangRutin.filter { it.ulang == u }.sortedBy { it.berikut }
         if (isi.isNotEmpty()) { Judul(j); Daftar(isi, 64.dp) { r -> val (i, w) = kategoriTampil(r.kategori, r.masuk)
-            Baris(r.nama, "${r.berikut.hari().pendek()}, ${if (r.otomatis) "catat otomatis" else "tanya dulu"}", (if (r.masuk) "+" else "−") + rupiah(r.jumlah), i, w, true, warnaNilai = if (r.masuk) c.masuk else c.teks) { nav.buka(Layar.UbahRutin(r.id)) } } }
+            Baris(r.nama, "${r.berikut.hari().pendek()}, ${if (r.otomatis) "catat otomatis" else "tanya dulu"}", (if (r.masuk) "+" else "−") + uang(r.jumlah), i, w, true, warnaNilai = if (r.masuk) c.masuk else c.teks) { nav.buka(Layar.UbahRutin(r.id)) } } }
     }
     Spacer(Modifier.height(14.dp)); TambahLain("Tambah yang rutin") { nav.buka(Layar.UbahRutin(0)) }
     Kaki("Gaji, tagihan, dan langganan. Pada tanggalnya Clue bertanya, atau langsung mencatat.")
@@ -399,7 +441,7 @@ fun HalamanCatatan(d: Data) {
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.SpaceBetween) {
                         d.tujuhHari(hari).forEach { (h, ada) -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.size(32.dp).clip(CircleShape).background(if (ada) Color(0xFF248A3D) else if (h == hari) Color.Transparent else c.isi).then(if (h == hari && !ada) Modifier.border(2.dp, c.biru, CircleShape) else Modifier), Alignment.Center) { if (ada) Gambar(Ikon.CENTANG, Color.White, 18.dp, 2.8f) }
-                            T(namaHari[h.dayOfWeek.value - 1].take(3), 12, warna = c.teks2, modifier = Modifier.padding(top = 5.dp))
+                            T(namaHari[h.dayOfWeek.value - 1].take(3), 13, asli = true, warna = c.teks2, modifier = Modifier.padding(top = 5.dp))
                         } }
                     }
                 } }

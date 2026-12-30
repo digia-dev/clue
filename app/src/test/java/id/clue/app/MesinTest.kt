@@ -28,10 +28,71 @@ class MesinTest {
         assertEquals(listOf(w - 1440 * M, w - 30 * M, w, w + 10 * M, w + 20 * M), log.map { it.first })
     }
 
-    @Test fun biasaDiulangSekali() {
+    @Test fun biasaDiulangTiapHariSampaiDijawab() {
         val w = t(1, 5, 10)
-        val (_, log) = simulasi(awal.simpanPengingat(Pengingat(0, "Telepon", waktu = w), t(1, 5, 9)), t(1, 5, 9), w + 2000 * M)
-        assertEquals(listOf(w, w + 60 * M), log.map { it.first })
+        val (d, log) = simulasi(awal.simpanPengingat(Pengingat(0, "Telepon", waktu = w), t(1, 5, 9)), t(1, 5, 9), t(1, 8, 12))
+        assertEquals(listOf(w, w + 60 * M, t(1, 6, 10), t(1, 7, 10), t(1, 8, 10)), log.map { it.first })
+        assertTrue(simulasi(d.selesaikan(d.pengingat[0].id, t(1, 8, 13)), t(1, 8, 13), t(1, 12, 9)).second.isEmpty())
+    }
+
+    @Test fun jamTenangMenahanUlanganBukanBunyiPertama() {
+        val w = t(1, 5, 23); val d = awal.simpanPengingat(Pengingat(0, "Obat", waktu = w, tingkat = Tingkat.SANGAT), w - M)
+        val malam = simulasi(d, w - M, t(1, 6, 8)).second.map { it.first }
+        assertEquals(w, malam.first()); assertTrue(malam.none { it > w + 61 * M && it < t(1, 6, 7) }); assertTrue(t(1, 6, 7) in malam)
+        val bebas = simulasi(d.copy(setelan = d.setelan.copy(jamTenang = false)), w - M, t(1, 6, 8)).second.map { it.first }
+        assertTrue(bebas.any { it > t(1, 6, 1) && it < t(1, 6, 7) })
+    }
+
+    @Test fun ulanganBebas() {
+        // Jumat 8 Januari 2027, hari kerja: berikutnya Senin.
+        var d = awal.simpanPengingat(Pengingat(0, "Absen", waktu = t(1, 8, 8), ulang = Ulang.MINGGUAN, hari = HARI_KERJA), t(1, 8, 7)); val id = d.pengingat[0].id
+        d = d.selesaikan(id, t(1, 8, 9)); assertEquals(t(1, 11, 8), d.pengingat.first { it.id == id }.waktu)
+        d = d.selesaikan(id, t(1, 11, 9)); assertEquals(t(1, 12, 8), d.pengingat.first { it.id == id }.waktu)
+        var e = awal.simpanPengingat(Pengingat(0, "Siram", waktu = t(1, 5, 7), ulang = Ulang.HARIAN, tiap = 3), t(1, 5, 6)); val f = e.pengingat[0].id
+        e = e.selesaikan(f, t(1, 5, 8)); assertEquals(t(1, 8, 7), e.pengingat.first { it.id == f }.waktu)
+        // Terlambat empat hari: tetap di irama tiga harian, bukan menumpuk.
+        e = e.selesaikan(f, t(1, 12, 8)); assertEquals(t(1, 14, 7), e.pengingat.first { it.id == f }.waktu)
+    }
+
+    @Test fun tagihanDanPengingatnyaSatuHal() {
+        val tempo = t(1, 10, 9)
+        for (u in listOf(Ulang.TIDAK, Ulang.BULANAN)) {
+            var d = awal.simpanRutin(UangRutin(0, "Listrik", 300_000, dompet = 2, berikut = tempo, ulang = u, ingatkanSehariSebelum = false)); val r = d.nomor
+            d = d.simpanPengingat(Pengingat(0, "Bayar Listrik", waktu = t(1, 9, 9), tingkat = Tingkat.PENTING, tagihan = r), t(1, 5, 9))
+            val (x, log) = simulasi(d, t(1, 5, 9), t(1, 10, 12)); assertTrue(log.none { it.second is Kejadian.TanyaUang })
+            val id = x.pengingat[0].id; val y = x.selesaikanIngat(id, t(1, 10, 12), 275_000)
+            assertEquals(-275_000, y.saldo(2)); assertEquals(1, y.transaksi.size); assertTrue(y.pengingat.all { it.selesaiPada != null })
+            assertEquals(if (u == Ulang.TIDAK) emptyList() else listOf(t(2, 10, 9)), y.uangRutin.map { it.berikut })
+            val z = y.urungkan(); assertEquals(0, z.saldo(2)); assertEquals(tempo, z.uangRutin.single().berikut); assertNull(z.pengingat.single().selesaiPada); assertNull(z.urung)
+            // Dibayar dari sisi Keuangan juga menutup pengingatnya.
+            assertTrue(x.bayarRutin(r, t(1, 10, 12)).let { it.pengingat.all { p -> p.selesaiPada != null } && it.transaksi.size == 1 })
+        }
+    }
+
+    @Test fun urungkanPengingatBerulang() {
+        val w = t(1, 5, 7); val d = awal.simpanPengingat(Pengingat(0, "Vitamin", waktu = w, ulang = Ulang.HARIAN), w - M)
+        val y = d.selesaikanIngat(d.pengingat[0].id, w + M); assertEquals(2, y.pengingat.size); assertEquals(d.pengingat, y.urungkan().pengingat)
+    }
+
+    @Test fun orangKepercayaanDikabariSekali() {
+        val w = t(1, 5, 10); val s = awal.setelan.copy(email = true, orangEmail = "a@x.id", orangMenit = 60)
+        val d = awal.copy(setelan = s).simpanPengingat(Pengingat(0, "Obat", waktu = w, kabari = true), w - M).simpanPengingat(Pengingat(0, "Lain", waktu = w), w - M)
+        fun k(x: Data) = simulasi(x, w - M, t(1, 7, 12)).second.filter { it.second is Kejadian.KabariOrang }
+        assertEquals(listOf(w + 60 * M), k(d).map { it.first }); assertEquals("Obat", (k(d).single().second as Kejadian.KabariOrang).p.judul)
+        assertTrue(k(d.selesaikan(d.pengingat.first { it.judul == "Obat" }.id, w - M / 2)).isEmpty()); assertTrue(k(d.copy(setelan = s.copy(email = false))).isEmpty())
+    }
+
+    @Test fun usulanKembarDilewati() {
+        val u = Usulan(0, "Kopi", 25_000, false, 4, 1_000_000, "GoPay")
+        val d = awal.usulkan(u).usulkan(u.copy(waktu = 1_050_000)); assertEquals(1, d.usulan.size)
+        val e = d.terimaUsulan(d.usulan[0].id); assertEquals(-25_000, e.saldo(4)); assertTrue(e.usulan.isEmpty()); assertTrue(e.usulkan(u).usulan.isEmpty())
+        assertEquals(1, e.usulkan(u.copy(waktu = 9_000_000)).usulan.size)
+    }
+
+    @Test fun dataVersiLamaTetapTerbaca() {
+        val j = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val d = j.decodeFromString(Data.serializer(), """{"nomor":101,"pengingat":[{"id":101,"judul":"SIM","waktu":1000,"tingkat":"SANGAT","ulang":"BULANAN","hariAsal":5}],"setelan":{"nama":"Budi","sudahMulai":true}}""")
+        assertEquals("SIM", d.pengingat[0].judul); assertTrue(d.setelan.jamTenang); assertEquals(1, d.pengingat[0].tiap)
     }
 
     @Test fun kecilTidakBerbunyi() = assertTrue(simulasi(awal.simpanPengingat(Pengingat(0, "Beli baterai", waktu = t(1, 5, 10), tingkat = Tingkat.KECIL), t(1, 5, 9)), t(1, 5, 9), t(1, 6, 9)).second.isEmpty())

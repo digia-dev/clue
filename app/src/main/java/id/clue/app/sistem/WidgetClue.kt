@@ -55,10 +55,14 @@ class WidgetClue : AppWidgetProvider() {
             tombol(c, v, R.id.ucapkan, CatatActivity.SUARA); tombol(c, v, R.id.foto, CatatActivity.FOTO)
             tombol(c, v, R.id.ketik, CatatActivity.KETIK); tombol(c, v, R.id.uang, CatatActivity.UANG)
             val t = d.transaksi.firstOrNull { it.id == d.baruDisimpan }?.takeIf { System.currentTimeMillis() - d.baruPada < TANDA - 1000 }
-            v.setViewVisibility(R.id.tombol, if (t == null) View.VISIBLE else View.GONE)
-            v.setViewVisibility(R.id.tersimpan, if (t == null) View.GONE else View.VISIBLE)
-            if (t != null) {
-                v.setTextViewText(R.id.tersimpan_teks, "${t.nama} tersimpan\n${rupiah(t.jumlah)} dari ${d.dompet.firstOrNull { it.id == t.dompet }?.nama ?: "dompet"}")
+            val u = d.urung?.takeIf { System.currentTimeMillis() - it.pada < TANDA - 1000 && (t == null || it.pada > d.baruPada) }
+            v.setViewVisibility(R.id.tombol, if (t == null && u == null) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.tersimpan, if (t == null && u == null) View.GONE else View.VISIBLE)
+            if (u != null) {
+                v.setTextViewText(R.id.tersimpan_teks, "${u.teks} selesai")
+                v.setOnClickPendingIntent(R.id.batalkan, Penerima.kirim(c, Penerima.URUNGKAN))
+            } else if (t != null) {
+                v.setTextViewText(R.id.tersimpan_teks, "${t.nama} tersimpan\n${rupiah(t.jumlah).let { if (d.setelan.sembunyiUang) it.samarkan() else it }} dari ${d.dompet.firstOrNull { it.id == t.dompet }?.nama ?: "dompet"}")
                 v.setOnClickPendingIntent(R.id.batalkan, Penerima.kirim(c, Penerima.BATAL_CEPAT))
             }
         }
@@ -85,7 +89,7 @@ class WidgetClue : AppWidgetProvider() {
                 val p = daftar.getOrNull(i)
                 v.setViewVisibility(b.first, if (p == null) View.GONE else View.VISIBLE)
                 if (p != null) {
-                    v.setTextViewText(b.second, p.judul)
+                    v.setTextViewText(b.second, if (d.setelan.sembunyiUang) p.judul.samarkan() else p.judul)
                     v.setTextViewText(b.third, p.waktu?.let { w -> if (w.hari() == hari) w.jam() else w.hari().akrab(hari) } ?: "")
                     v.setImageViewResource(bulat, if (p.tingkat >= Tingkat.PENTING) R.drawable.w_bulat_merah else R.drawable.w_bulat)
                     v.setContentDescription(bulat, "Tandai selesai: ${p.judul}")

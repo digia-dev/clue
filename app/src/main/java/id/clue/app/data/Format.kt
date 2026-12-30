@@ -14,6 +14,9 @@ fun rupiahPendek(n: Long): String = when {
     else -> ribuan(n)
 }
 
+/** Menutup nominal uang di dalam kalimat. */
+fun String.samarkan() = replace(Regex("[−-]?Rp\\s?\\d[\\d.]*"), "Rp••••")
+
 fun jam(menit: Int) = "%02d.%02d".format(menit / 60, menit % 60)
 fun Long.jam(): String = waktuLokal().let { "%02d.%02d".format(it.hour, it.minute) }
 fun LocalDate.panjang() = "${namaHari[dayOfWeek.value - 1]}, $dayOfMonth ${namaBulan[monthValue - 1]}"

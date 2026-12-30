@@ -12,6 +12,7 @@ sealed interface Kejadian {
     data class Sisihkan(val t: Tabungan) : Kejadian
     data class IsiCatatan(val c: Catatan) : Kejadian
     data class Penjaga(val hari: Int) : Kejadian
+    data class KabariOrang(val p: Pengingat) : Kejadian
 }
 
 /**
@@ -35,22 +36,26 @@ object Mesin {
     fun bunyiPertama(p: Pengingat, kini: Long): Long? =
         if (p.selesaiPada != null) null else titik(p).firstOrNull { it > kini }
 
-    private fun jedaUlang(p: Pengingat, kali: Int, kini: Long): Long? = when (p.tingkat) {
+    private fun jedaUlang(p: Pengingat, kali: Int, kini: Long, s: Setelan): Long? = when (p.tingkat) {
         Tingkat.KECIL -> null
-        Tingkat.BIASA -> if (kali <= 1) kini + JAM else null
-        Tingkat.PENTING -> if (kali <= 6) kini + 10 * MENIT else siang(kini + JAM)
-        Tingkat.SANGAT -> if (kali <= 12) kini + 5 * MENIT else kini + 30 * MENIT
+        // Sekali lagi sejam kemudian, lalu sekali sehari sampai dijawab.
+        Tingkat.BIASA -> if (kali <= 1) tenang(kini + JAM, s) else kini.hari().plusDays(1).pada((p.waktu ?: kini).waktuLokal().let { it.hour * 60 + it.minute }.coerceIn(8 * 60, 20 * 60))
+        Tingkat.PENTING -> if (kali <= 6) kini + 10 * MENIT else tenang(kini + JAM, s)
+        Tingkat.SANGAT -> if (kali <= 12) kini + 5 * MENIT else tenang(kini + 30 * MENIT, s)
     }
 
-    /** Pengulangan panjang tidak membangunkan orang tidur. */
-    private fun siang(t: Long): Long {
-        val l = t.waktuLokal()
-        return when {
-            l.hour >= 22 -> l.toLocalDate().plusDays(1).pada(7 * 60)
-            l.hour < 7 -> l.toLocalDate().pada(7 * 60)
-            else -> t
-        }
+    /** Ulangan bunyi pada jam tenang ditahan sampai jam tenang selesai. */
+    internal fun tenang(t: Long, s: Setelan): Long {
+        if (!s.jamTenang || s.tenangDari == s.tenangSampai) return t
+        val m = t.waktuLokal().let { it.hour * 60 + it.minute }
+        val lewatMalam = s.tenangDari > s.tenangSampai
+        val diam = if (lewatMalam) m >= s.tenangDari || m < s.tenangSampai else m >= s.tenangDari && m < s.tenangSampai
+        return if (!diam) t else t.hari().plusDays(if (lewatMalam && m >= s.tenangDari) 1 else 0).pada(s.tenangSampai)
     }
+
+    /** Kapan orang kepercayaan dikabari, kalau pengingat ini sudah berbunyi dan belum dijawab. */
+    private fun waktuKabar(p: Pengingat, s: Setelan): Long? =
+        if (p.kabari && !p.sudahKabar && p.selesaiPada == null && p.diabaikan > 0 && p.waktu != null) p.waktu + s.orangMenit * MENIT else null
 
     fun jalankan(awal: Data, kini: Long): Pair<Data, List<Kejadian>> {
         var d = awal
@@ -69,10 +74,16 @@ object Mesin {
             val kirim = s.email && p.email && !p.emailTerkirim && (!s.emailHanyaPenting || p.tingkat >= Tingkat.PENTING)
             val kali = p.diabaikan + 1
             hasil += Kejadian.Bunyi(p.copy(diabaikan = kali), true, kirim)
-            p.copy(diabaikan = kali, bunyiBerikut = jedaUlang(p, kali, kini), emailTerkirim = p.emailTerkirim || kirim)
+            p.copy(diabaikan = kali, bunyiBerikut = jedaUlang(p, kali, kini, s), emailTerkirim = p.emailTerkirim || kirim)
+        })
+
+        if (s.email && s.orangEmail.isNotBlank()) d = d.copy(pengingat = d.pengingat.map { p ->
+            if (waktuKabar(p, s)?.let { it <= kini } == true) { hasil += Kejadian.KabariOrang(p); p.copy(sudahKabar = true) } else p
         })
 
         for (r in d.uangRutin) {
+            // Tagihan yang punya pengingat sendiri tidak ditanyakan dua kali.
+            if (!r.otomatis && d.adaPengingatTagihan(r.id)) continue
             if (r.berikut <= kini) {
                 if (r.otomatis) {
                     d = d.bayarRutin(r.id, r.berikut)
@@ -126,7 +137,8 @@ object Mesin {
             if (terakhir < hari.toEpochDay()) hari.pada(menit) else hari.plusDays(1).pada(menit)
         val calon = buildList {
             d.pengingat.forEach { if (it.selesaiPada == null) it.bunyiBerikut?.let(::add) }
-            d.uangRutin.forEach { r ->
+            if (s.email && s.orangEmail.isNotBlank()) d.pengingat.forEach { waktuKabar(it, s)?.let(::add) }
+            d.uangRutin.filter { it.otomatis || !d.adaPengingatTagihan(it.id) }.forEach { r ->
                 if (r.berikut > kini) {
                     add(r.berikut)
                     if (r.ingatkanSehariSebelum && !r.sudahDiingatkan && !r.masuk) add(r.berikut - HARI)
