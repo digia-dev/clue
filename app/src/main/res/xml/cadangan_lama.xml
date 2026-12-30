@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content><exclude domain="sharedpref" path="rahasia.xml"/><exclude domain="sharedpref" path="kalender.xml"/></full-backup-content>
