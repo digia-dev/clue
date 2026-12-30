@@ -63,7 +63,6 @@ fun Pengaturan(d: Data) {
             Label("Keuangan")
             Kartu {
                 Baris("Kategori dan batas belanja", ikon = Ikon.MAKAN, warnaIkon = c.jingga, panah = true) { nav.buka(Layar.KategoriAtur) }; Pemisah(58.dp)
-                Baris("Baca notifikasi bank", nilai = if (d.aplikasiUang.isNotEmpty() && PendengarBank.aktif(k)) "Nyala" else "Mati", ikon = Ikon.BANK, panah = true) { nav.buka(Layar.BankAtur) }; Pemisah(58.dp)
                 BarisSaklar("Sembunyikan nominal", s.sembunyiUang, Ikon.MATA, c.nila, "Di aplikasi, widget, dan notifikasi") { v -> atur(k) { it.copy(sembunyiUang = v) } }
             }
             Label("Tampilan"); val tema = listOf("Ikuti ponsel", "Terang", "Gelap")

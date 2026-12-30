@@ -100,7 +100,7 @@ class GambarTest {
         Gudang.ubah(k, false) { it.copy(kategoriSendiri = listOf("Kucing"), batasBelanja = mapOf("Transportasi" to 60_000L, "Makan dan belanja" to 1_500_000L), tempat = listOf(Tempat(900, "Rumah", -6.2, 106.8)), aplikasiUang = listOf(AplikasiUang("a.b", "GoPay", 4)))
             .usulkan(Usulan(0, "KOPI KITA", 25_000, false, 4, kini, "GoPay")).simpanDraf(Draf(0, CatatActivity.KETIK, kini, "Beli kado untuk")) }
         buka(); foto("40-beranda-draf"); ke(Layar.Cari, "41-cari"); r.onNodeWithText("Di mana kunci cadangan?").performClick(); foto("42-jawaban"); r.onAllNodesWithText("Di laci kerja", substring = true, useUnmergedTree = true).onFirst().assertExists()
-        ke(Layar.KategoriAtur, "43-kategori"); ke(Layar.BankAtur, "44-bank"); ke(Layar.OrangAtur, "45-orang"); ke(Layar.TempatAtur, "46-tempat"); ke(Layar.CadanganAtur, "47-cadangan")
+        ke(Layar.KategoriAtur, "43-kategori"); ke(Layar.OrangAtur, "45-orang"); ke(Layar.TempatAtur, "46-tempat"); ke(Layar.CadanganAtur, "47-cadangan")
         ke(Layar.UsulanUang, "48-usulan"); r.onNodeWithText("Catat").performClick(); r.waitForIdle(); assertTrue(Gudang.kini.usulan.isEmpty()); assertTrue(Gudang.kini.transaksi.any { it.nama == "KOPI KITA" })
     }
     @Test fun nominalDisembunyikan() { Gudang.ubah(k, false) { it.copy(setelan = it.setelan.copy(sembunyiUang = true)) }; buka(); r.runOnIdle { nav.tab = 2 }; foto("49-sembunyi"); r.onAllNodesWithText("12.400.000", substring = true).assertCountEquals(0) }

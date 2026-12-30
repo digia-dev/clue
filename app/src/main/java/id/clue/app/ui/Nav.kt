@@ -46,7 +46,6 @@ sealed interface Layar {
     data class RincianDompet(val id: Long) : Layar
     data object Cari : Layar
     data object KategoriAtur : Layar
-    data object BankAtur : Layar
     data object UsulanUang : Layar
     data object OrangAtur : Layar
     data object TempatAtur : Layar

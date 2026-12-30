@@ -131,37 +131,7 @@ private fun Nav.aturKategori(k: Context, nama: String?) {
     }
 }
 
-/* ---------- Notifikasi bank ---------- */
-
-@Composable
-fun BankAtur(d: Data) {
-    val nav = LocalNav.current; val k = LocalContext.current
-    var segar by remember { mutableIntStateOf(0) }; SaatKembali { segar++ }
-    val nyala = remember(segar) { PendengarBank.aktif(k) }
-    Halaman("Notifikasi bank", kembali = "Kembali") {
-        item {
-            Kartu { Baris("Izin membaca notifikasi", if (nyala) "Sudah nyala" else "Belum nyala", ikon = Ikon.LONCENG, warnaIkon = if (nyala) c.hijau else c.jingga, panah = true) {
-                val i = if (Build.VERSION.SDK_INT >= 30) Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, PendengarBank.komponen(k).flattenToString()) else Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                runCatching { k.startActivity(i) }.onFailure { k.mulai(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } } }
-            Kaki("Clue hanya membaca notifikasi dari aplikasi yang Anda pilih di bawah. Isinya diolah di ponsel ini dan tidak dikirim ke mana pun. Setiap transaksi ditanyakan dulu sebelum dicatat.")
-            if (!nyala && Build.VERSION.SDK_INT >= 33) {
-                Label("Kalau tombolnya tidak bisa dinyalakan")
-                Kartu { Baris("Buka info aplikasi Clue", "Ketuk titik tiga di kanan atas, pilih \"Izinkan setelan terbatas\", lalu kembali ke sini", ikon = Ikon.GEMBOK, warnaIkon = c.abu, panah = true) { k.mulai(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${k.packageName}"))) } }
-                Kaki("Android meminta langkah ini untuk aplikasi yang tidak dipasang dari Play Store.")
-            }
-            Label("Aplikasi yang dibaca")
-            if (d.aplikasiUang.isNotEmpty()) { Daftar(d.aplikasiUang, 58.dp) { a -> Baris(a.nama, "Masuk ke dompet ${d.dompet.firstOrNull { it.id == a.dompet }?.nama ?: "utama"}", ikon = Ikon.PONSEL, panah = true) {
-                nav.pilih(a.nama, listOf("Ganti dompet", "Berhenti membaca"), -1) { i -> if (i == 0) nav.pilih("Dompet", d.dompet.map { it.nama }, d.dompet.indexOfFirst { it.id == a.dompet }) { j -> Gudang.ubah(k) { x -> x.copy(aplikasiUang = x.aplikasiUang.map { if (it.paket == a.paket) it.copy(dompet = d.dompet[j].id) else it }) } }
-                    else Gudang.ubah(k) { x -> x.copy(aplikasiUang = x.aplikasiUang.filter { it.paket != a.paket }) } } } }; Spacer(Modifier.height(12.dp)) }
-            TambahLain("Tambah aplikasi") {
-                val semua = PendengarBank.daftarAplikasi(k).filter { x -> d.aplikasiUang.none { it.paket == x.first } }
-                nav.pilih("Pilih aplikasi", semua.map { it.second }, -1) { i -> val a = semua[i]
-                    nav.pilih("Uangnya di dompet mana?", d.dompet.map { it.nama }, d.dompet.indexOfFirst { w -> a.second.contains(w.nama.removePrefix("Bank "), true) }) { j ->
-                        Gudang.ubah(k) { x -> x.copy(aplikasiUang = x.aplikasiUang + AplikasiUang(a.first, a.second, d.dompet[j].id)) } } }
-            }
-        }
-    }
-}
+/* ---------- Transaksi yang perlu diperiksa ---------- */
 
 @Composable
 fun UsulanUang(d: Data) {

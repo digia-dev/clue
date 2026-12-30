@@ -123,7 +123,7 @@ fun Aplikasi(nav: Nav, d: Data) = CompositionLocalProvider(LocalNav provides nav
             when (l) {
                 Layar.Utama -> Utama(nav, d)
                 Layar.Pengaturan -> Pengaturan(d); Layar.AntiLupa -> AntiLupa(d); Layar.WidgetAtur -> WidgetAtur(d); Layar.EmailAtur -> EmailAtur(d); Layar.KalenderAtur -> KalenderAtur(d); Layar.Laporan -> HalamanLaporan(d)
-                Layar.Cari -> CariTanya(d); Layar.KategoriAtur -> KategoriAtur(d); Layar.BankAtur -> BankAtur(d); Layar.UsulanUang -> UsulanUang(d); Layar.OrangAtur -> OrangAtur(d); Layar.TempatAtur -> TempatAtur(d); Layar.CadanganAtur -> CadanganAtur(d)
+                Layar.Cari -> CariTanya(d); Layar.KategoriAtur -> KategoriAtur(d); Layar.UsulanUang -> UsulanUang(d); Layar.OrangAtur -> OrangAtur(d); Layar.TempatAtur -> TempatAtur(d); Layar.CadanganAtur -> CadanganAtur(d)
                 Layar.SemuaTransaksi -> SemuaTransaksi(d); is Layar.RincianDompet -> SemuaTransaksi(d, l.id)
                 Layar.Mulai -> MulaiPertama(d); Layar.Pagi -> SapaanPagi(d); Layar.Pindah -> PindahUang(d)
                 Layar.Malam -> CompositionLocalProvider(LocalWarna provides remember { Warna(true) }) { Box(Modifier.fillMaxSize().background(Color.Black)) { TinjauanMalam(d) } }

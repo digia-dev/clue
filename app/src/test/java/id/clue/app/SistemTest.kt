@@ -105,12 +105,12 @@ class SistemTest {
         balas(Penerima.UANG_NOMINAL, r.id, "412 ribu"); assertEquals(412_000L, Gudang.kini.transaksi.single().jumlah)
     }
 
-    @Test fun usulanDariNotifikasiBank() {
-        fun masuk(p: String) = PendengarBank.proses(k, p, "GoPay", "Pembayaran Rp25.000 ke KOPI KITA berhasil", kini)
-        masuk("a.b"); assertTrue(Gudang.kini.usulan.isEmpty())
-        Gudang.ubah(k) { it.copy(aplikasiUang = listOf(AplikasiUang("a.b", "GoPay", 4))) }; masuk("a.b"); masuk("a.b")
-        val u = Gudang.kini.usulan.single(); assertTrue(Gudang.kini.transaksi.isEmpty()); assertNotNull(notif.getNotification(1_000_000 + u.id.toInt()))
-        kirim(Penerima.USUL_CATAT, u.id); assertEquals(4L, Gudang.kini.transaksi.single().dompet); assertNull(notif.getNotification(1_000_000 + u.id.toInt()))
+    /** Play Protect memblokir pemasangan aplikasi di luar Play Store yang menyatakan salah satu izin ini. */
+    @Test fun tidakMemintaIzinYangDiblokirPlayProtect() {
+        val i = k.packageManager.getPackageInfo(k.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_SERVICES)
+        val semua = i.requestedPermissions.orEmpty().toList() + i.services.orEmpty().mapNotNull { it.permission }
+        assertTrue(semua.size > 5)
+        assertEquals(emptyList<String>(), semua.filter { x -> listOf("RECEIVE_SMS", "READ_SMS", "BIND_NOTIFICATION_LISTENER_SERVICE", "BIND_ACCESSIBILITY_SERVICE").any(x::endsWith) })
     }
 
     @Test fun tibaDiTempatMembunyikan() {
