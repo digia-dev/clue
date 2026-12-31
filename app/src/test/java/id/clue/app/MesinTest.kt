@@ -163,4 +163,12 @@ class MesinTest {
         val id = d.pengingat[0].id; d = d.tunda(id, w + 60 * M).selesaikan(id, w + 61 * M)
         assertEquals(t(1, 6, 7), d.pengingat.first { it.id == id }.waktu)
     }
+
+    @Test fun jenisTabunganLamaDanBaru() {
+        val lama = Tabungan(1, "Dana darurat", 10, dompet = 1, warna = 0xFFC4281C, ikon = "perisai"); assertEquals(JenisTabungan.DARURAT, lama.jenisnya())
+        assertEquals(JenisTabungan.LAINNYA, lama.copy(nama = "Persalinan").jenisnya())
+        lama.gantiJenis(JenisTabungan.LIBURAN).let { assertEquals("Liburan", it.nama); assertEquals("pesawat", it.ikon); assertEquals("", it.gantiJenis(JenisTabungan.LAINNYA).nama) }
+        // Yang sudah diatur sendiri tidak ditimpa.
+        lama.copy(nama = "Mudik", ikon = "mobil", warna = 5).gantiJenis(JenisTabungan.LIBURAN).let { assertEquals("Mudik", it.nama); assertEquals("mobil", it.ikon); assertEquals(5L, it.warna); assertEquals(JenisTabungan.LIBURAN, it.jenisnya()) }
+    }
 }

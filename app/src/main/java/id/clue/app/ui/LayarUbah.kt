@@ -210,12 +210,14 @@ fun UbahDompet(d: Data, id: Long) {
 }
 
 @Composable
-fun UbahTabungan(d: Data, id: Long) {
+fun UbahTabungan(d: Data, id: Long, jenis: JenisTabungan? = null) {
     val nav = LocalNav.current; val k = LocalContext.current; val hari = LocalDate.now()
     val awal = remember { d.tabungan.firstOrNull { it.id == id } }
-    var t by remember { mutableStateOf(awal ?: Tabungan(0, "", 0, dompet = d.dompet.firstOrNull { it.jenis == JenisDompet.BANK }?.id ?: d.dompet.first().id, warna = pilihanWarna[1], ikon = "perisai")) }
+    var t by remember { mutableStateOf(awal ?: (jenis ?: JenisTabungan.LAINNYA).let { j -> Tabungan(0, namaAwal(j), 0, dompet = d.dompet.firstOrNull { it.jenis == JenisDompet.BANK }?.id ?: d.dompet.first().id, warna = j.warna, ikon = j.ikon, jenis = j) }) }
     Penyunting(if (awal == null) "Tabungan baru" else "Atur tabungan", t.nama.isNotBlank() && t.target > 0, { Gudang.ubah(k) { it.simpanTabungan(t.copy(nama = t.nama.trim()), System.currentTimeMillis()) }; nav.kembali() }) {
-        KepalaIkon(t.ikon, t.warna, t.nama, "Untuk apa?", awal == null) { t = t.copy(nama = it) }
+        Segmen(JenisTabungan.entries.map { it.label }, t.jenisnya().ordinal) { t = t.gantiJenis(JenisTabungan.entries[it]) }
+        Spacer(Modifier.height(18.dp))
+        KepalaIkon(t.ikon, t.warna, t.nama, if (t.jenisnya() == JenisTabungan.LIBURAN) "Contoh: Liburan ke Bali" else "Untuk apa? Contoh: Persalinan", awal == null && t.nama.isBlank()) { t = t.copy(nama = it) }
         Spacer(Modifier.height(16.dp))
         Kartu {
             BarisUang("Target", t.target) { t = t.copy(target = it) }; Pemisah(); BarisUang("Sudah terkumpul", t.terkumpul) { t = t.copy(terkumpul = it) }; Pemisah()

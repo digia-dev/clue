@@ -202,7 +202,7 @@ fun HalamanUang(d: Data) {
     val nav = LocalNav.current
     val b = nav.bagianUang
     val kanan = listOf("Catat", "Tambah Dompet", "Tambah Tabungan", "Tambah Rutin")[b]
-    Halaman("Keuangan", kanan = kanan, onKanan = { nav.buka(listOf(Layar.UbahUang(0), Layar.UbahDompet(0), Layar.UbahTabungan(0), Layar.UbahRutin(0))[b]) }, bawah = BAWAH, tombol = {
+    Halaman("Keuangan", kanan = kanan, onKanan = { if (b == 2) nav.tabunganBaru() else nav.buka(listOf(Layar.UbahUang(0), Layar.UbahDompet(0), Layar.UbahTabungan(0), Layar.UbahRutin(0))[b]) }, bawah = BAWAH, tombol = {
         val k = LocalContext.current; val tutup = d.setelan.sembunyiUang
         Box(Modifier.size(48.dp).ketuk(if (tutup) "Tampilkan nominal" else "Sembunyikan nominal") { Gudang.ubah(k) { it.copy(setelan = it.setelan.copy(sembunyiUang = !tutup)) } }, Alignment.Center) { Gambar(Ikon.MATA, if (tutup) c.teks2 else c.biru, 24.dp) }
         Spacer(Modifier.width(8.dp))
@@ -343,14 +343,13 @@ private fun DaftarTabungan(d: Data) = Column(verticalArrangement = Arrangement.s
     Column(Modifier.padding(start = 4.dp)) { T("Sudah disisihkan", 15, warna = c.teks2); T(uang(d.disisihkan), 32, B7) }
     if (d.tabungan.isEmpty()) {
         Kosong("Belum ada tabungan", "Pilih salah satu di bawah, atau buat sendiri.")
-        listOf(Triple("Dana darurat", "perisai", 0xFFC4281C), Triple("Persalinan", "hati", 0xFFD6246E)).forEach { (n, i, w) ->
-            TambahLain(n) { val x = Gudang.ubah(k) { it.simpanTabungan(Tabungan(0, n, 10_000_000, dompet = it.dompet.firstOrNull { b -> b.jenis == JenisDompet.BANK }?.id ?: it.dompet.first().id, warna = w, ikon = i), System.currentTimeMillis()) }; nav.buka(Layar.UbahTabungan(x.tabungan.last().id)) }
-        }
+        JenisTabungan.entries.forEach { j -> Kartu { Baris(j.label, when (j) { JenisTabungan.DARURAT -> "Untuk hal yang tidak terduga"; JenisTabungan.LIBURAN -> "Untuk jalan-jalan atau mudik"; JenisTabungan.LAINNYA -> "Beri nama sendiri, contoh: Persalinan" },
+            ikon = ikonDompet(j.ikon), warnaIkon = Color(j.warna), bulat = true, panah = true) { nav.buka(Layar.UbahTabungan(0, j)) } } }
     }
     d.tabungan.forEach { t ->
         val b = if (t.target > 0) t.terkumpul.toFloat() / t.target else 0f
         Kartu(Modifier.ketuk { nav.buka(Layar.UbahTabungan(t.id)) }) { Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Lencana(ikonDompet(t.ikon), Color(t.warna), true, 36.dp); Spacer(Modifier.width(12.dp)); T(t.nama, 18, B6, modifier = Modifier.weight(1f)); T("${(b * 100).toInt()}%", 20, B7) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Lencana(ikonDompet(t.ikon), Color(t.warna), true, 36.dp); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { T(t.nama, 18, B6); if (t.jenisnya() != JenisTabungan.LAINNYA && !t.nama.equals(t.jenisnya().label, true)) T(t.jenisnya().label, 15, warna = c.teks2) }; T("${(b * 100).toInt()}%", 20, B7) }
             Spacer(Modifier.height(12.dp)); Batang(b, Color(t.warna), 9.dp); Spacer(Modifier.height(10.dp))
             T("${uang(t.terkumpul)} dari ${uang(t.target)}", 15)
             val per = t.perBulan(hari)
@@ -361,9 +360,11 @@ private fun DaftarTabungan(d: Data) = Column(verticalArrangement = Arrangement.s
             }
         } }
     }
-    TambahLain("Tambah tabungan lain") { nav.buka(Layar.UbahTabungan(0)) }
+    if (d.tabungan.isNotEmpty()) TambahLain("Tambah tabungan lain") { nav.tabunganBaru() }
     Kaki("Uangnya tetap di dompet Anda. Clue hanya menandainya supaya tidak ikut terpakai.")
 }
+
+fun Nav.tabunganBaru() = pilih("Jenis tabungan", JenisTabungan.entries.map { it.label }, -1) { buka(Layar.UbahTabungan(0, JenisTabungan.entries[it])) }
 
 fun Nav.sisih(k: Context, t: Tabungan, tambah: Boolean) {
     lembar = {

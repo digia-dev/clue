@@ -128,7 +128,7 @@ fun Aplikasi(nav: Nav, d: Data) = CompositionLocalProvider(LocalNav provides nav
                 Layar.Mulai -> MulaiPertama(d); Layar.Pagi -> SapaanPagi(d); Layar.Pindah -> PindahUang(d)
                 Layar.Malam -> CompositionLocalProvider(LocalWarna provides remember { Warna(true) }) { Box(Modifier.fillMaxSize().background(Color.Black)) { TinjauanMalam(d) } }
                 is Layar.UbahPengingat -> UbahPengingat(d, l.id); is Layar.UbahUang -> UbahUang(d, l.id); is Layar.UbahDompet -> UbahDompet(d, l.id)
-                is Layar.UbahTabungan -> UbahTabungan(d, l.id); is Layar.UbahRutin -> UbahRutin(d, l.id); is Layar.UbahCatatan -> UbahCatatan(d, l.id, l.rutin)
+                is Layar.UbahTabungan -> UbahTabungan(d, l.id, l.jenis); is Layar.UbahRutin -> UbahRutin(d, l.id); is Layar.UbahCatatan -> UbahCatatan(d, l.id, l.rutin)
             }
         }
         WadahPesan(nav, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = if (nav.atas == Layar.Utama) 78.dp else 8.dp))

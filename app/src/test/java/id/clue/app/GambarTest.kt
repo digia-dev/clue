@@ -114,4 +114,13 @@ class GambarTest {
     @Test fun periksaTagihan() { val h = PembacaFoto.baca(listOf("PLN", "Tagihan listrik", "Jatuh tempo 20-01-2027", "TOTAL TAGIHAN Rp 312.500")); var t: String? = null
         r.setContent { val d = Gudang.data.value; Tema(d) { CompositionLocalProvider(LocalNav provides nav) { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.background(c.latar)) { PeriksaFoto(d, File(k.cacheDir, "y.jpg").apply { outputStream().use { Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 80, it) } }, h, {}) { t = it } } } } }
         foto("52-tagihan"); r.onNodeWithText("Simpan").performClick(); r.waitForIdle(); val p = Gudang.kini.pengingat.first { it.tagihan != null }; assertTrue(Gudang.kini.uangRutin.any { it.id == p.tagihan && it.jumlah == 312_500L }) }
+    @Test fun jenisTabungan() {
+        Gudang.ubah(k, false) { it.copy(tabungan = emptyList()) }; buka(); r.runOnIdle { nav.tab = 2; nav.bagianUang = 2 }; foto("60-tabungan-kosong")
+        r.onNodeWithText("Liburan").performClick(); foto("61-liburan"); r.onNodeWithText("Lainnya").performClick(); foto("62-lainnya"); r.onNodeWithText("Liburan").performClick(); r.waitForIdle()
+        r.onNodeWithText("Batal").performClick(); r.waitForIdle()
+        val h = LocalDate.now().plusMonths(8).toEpochDay()
+        Gudang.ubah(k, false) { it.simpanTabungan(Tabungan(0, "Bali bareng keluarga", 8_000_000, 2_000_000, h, 2, JenisTabungan.LIBURAN.warna, "pesawat", jenis = JenisTabungan.LIBURAN), 1) }
+        foto("63-tabungan"); r.onNodeWithText("Tambah tabungan lain").performClick(); foto("64-pilih-jenis"); r.onNodeWithText("Dana darurat").performClick(); r.waitForIdle()
+        assertEquals(Layar.UbahTabungan(0, JenisTabungan.DARURAT), nav.atas)
+    }
 }

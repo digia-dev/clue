@@ -61,6 +61,19 @@ fun Data.simpanDompet(w: Dompet): Data {
 
 fun Data.dompetDipakai(id: Long) = transaksi.any { it.dompet == id || it.keDompet == id } || tabungan.any { it.dompet == id } || uangRutin.any { it.dompet == id }
 
+fun Tabungan.jenisnya(): JenisTabungan = jenis ?: JenisTabungan.entries.firstOrNull { it != JenisTabungan.LAINNYA && nama.contains(it.label, true) } ?: JenisTabungan.LAINNYA
+
+/** Mengganti jenis. Nama, ikon, dan warna ikut berubah, kecuali yang sudah diatur sendiri. */
+fun Tabungan.gantiJenis(j: JenisTabungan): Tabungan {
+    val lama = jenisnya()
+    return copy(
+        jenis = j,
+        nama = if (nama.isBlank() || nama == lama.label) namaAwal(j) else nama,
+        ikon = if (ikon == lama.ikon) j.ikon else ikon, warna = if (warna == lama.warna) j.warna else warna,
+    )
+}
+fun namaAwal(j: JenisTabungan) = if (j == JenisTabungan.LAINNYA) "" else j.label
+
 fun Data.simpanTabungan(t: Tabungan, kini: Long): Data {
     val (d, id) = if (t.id == 0L) idBaru() else this to t.id
     val baru = t.copy(id = id, berikut = if (t.rutin) tanggalBerikut(t.tanggalRutin, kini) else null)

@@ -57,7 +57,7 @@ sealed interface Layar {
     data class UbahPengingat(val id: Long) : Layar { override val modal get() = true }
     data class UbahUang(val id: Long) : Layar { override val modal get() = true }
     data class UbahDompet(val id: Long) : Layar { override val modal get() = true }
-    data class UbahTabungan(val id: Long) : Layar { override val modal get() = true }
+    data class UbahTabungan(val id: Long, val jenis: JenisTabungan? = null) : Layar { override val modal get() = true }
     data class UbahRutin(val id: Long) : Layar { override val modal get() = true }
     data class UbahCatatan(val id: Long, val rutin: Boolean = false) : Layar { override val modal get() = true }
 }

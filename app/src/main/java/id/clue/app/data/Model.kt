@@ -73,6 +73,11 @@ data class Transaksi(
 )
 
 @Serializable
+enum class JenisTabungan(val label: String, val ikon: String, val warna: Long) {
+    DARURAT("Dana darurat", "perisai", 0xFFC4281C), LIBURAN("Liburan", "pesawat", 0xFF0A5FD0), LAINNYA("Lainnya", "tunai", 0xFF248A3D)
+}
+
+@Serializable
 data class Tabungan(
     val id: Long,
     val nama: String,
@@ -86,6 +91,8 @@ data class Tabungan(
     val rutin: Boolean = true,
     val tanggalRutin: Int = 25,
     val kunci: Boolean = true,
+    /** Null untuk tabungan dari versi sebelum 1.2, jenisnya dibaca dari namanya. */
+    val jenis: JenisTabungan? = null,
     val berikut: Long? = null,
 )
 
